@@ -1,10 +1,8 @@
-import { hasAssignedOffice } from './lib/userOffices';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Application, ApplicationHistory, Award, CertificateTemplateSettings, InAppNotification, Office, UserProfile } from './types';
 import { DEFAULT_CERTIFICATE_TEMPLATE_SETTINGS } from './lib/certificateTemplate';
 import { pdfGenerator } from './lib/pdfGenerator';
-import { praiseService } from './lib/api';
-import { isAssignedEvaluator } from './lib/evaluatorAssignments';
+import { emptyNavigationCounts, NavigationCounts, praiseService } from './lib/api';
 import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
 import { NominationFormViewerModal } from './components/nomination/NominationFormViewerModal';
@@ -100,6 +98,7 @@ function getRestoredTab(user: UserProfile): string {
 }
 
 export default function App() {
+  const [navigationCounts, setNavigationCounts] = useState(emptyNavigationCounts);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [applications, setApplications] = useState<Application[]>([]);
@@ -135,8 +134,9 @@ export default function App() {
 
   const isSidebarOpen = isDesktopViewport ? isDesktopSidebarOpen : isMobileSidebarOpen;
 
-  const applyStateFromService = useCallback((user: UserProfile | null, preserveTab: boolean) => {
+  const applyStateFromService = useCallback((user: UserProfile | null, counts: NavigationCounts, preserveTab: boolean) => {
     const nextCertificateTemplateSettings = praiseService.getCertificateTemplateSettings();
+    setNavigationCounts(counts);
     setUsers(praiseService.getUsers());
     setApplications(praiseService.getApplications());
     setAwards(praiseService.getAwards());
@@ -169,7 +169,7 @@ export default function App() {
       return;
     }
 
-    applyStateFromService(snapshot.currentUser, preserveTab);
+    applyStateFromService(snapshot.currentUser, snapshot.navigationCounts, preserveTab);
   }, [applyStateFromService]);
 
   const refreshData = useCallback(async () => {
@@ -376,7 +376,7 @@ export default function App() {
           window.location.reload();
           return;
         }
-        applyStateFromService(snapshot.currentUser, true);
+        applyStateFromService(snapshot.currentUser, snapshot.navigationCounts, true);
       } catch (error) {
         showToast(error instanceof Error ? error.message : 'Unable to open this workspace.', 'error');
         // Reload session state if a role changed before the data refresh failed.
@@ -402,32 +402,6 @@ export default function App() {
   };
 
   const handleOpenNominationForm = () => openSubmission();
-
-  const pendingEndorsementCount = applications.filter(application => {
-    const isSameOffice = Boolean(currentUser && hasAssignedOffice(currentUser, application.office_id));
-    return (application.status === 'Submitted' || application.status === 'For Endorsement') && isSameOffice;
-  }).length;
-
-  const pendingVerificationCount = applications.filter(application =>
-    application.status === 'For Verification' || application.status === 'Endorsed' || application.status === 'Submitted'
-  ).length;
-
-  const pendingEvaluationCount = applications.filter(application => {
-    const isAssigned = currentUser ? isAssignedEvaluator(application, currentUser.id) : false;
-    return Boolean(isAssigned)
-      && application.processing_stage === 'Evaluation'
-      && (application.status === 'For Evaluation' || application.status === 'Under Evaluation');
-  }).length;
-
-  const forDeliberationCount = applications.filter(application =>
-    application.status === 'For Deliberation' || application.status === 'Evaluation Completed' || application.status === 'Approved'
-  ).length;
-
-  const myApplicationsCount = applications.filter(application =>
-    currentUser
-    && application.status !== 'Draft'
-    && (application.nominee_id === currentUser.id || application.nominator_id === currentUser.id)
-  ).length;
 
   if (isInitializing) {
     return <AppLoader />;
@@ -476,13 +450,7 @@ export default function App() {
         onSelectTab={tab => void openWorkspace(tab)}
         userRole={currentUser.role}
         currentUser={currentUser}
-        counts={{
-          pendingEndorsement: pendingEndorsementCount,
-          pendingVerification: pendingVerificationCount,
-          pendingEvaluation: pendingEvaluationCount,
-          forDeliberation: forDeliberationCount,
-          myApplications: myApplicationsCount,
-        }}
+        counts={navigationCounts}
         isOpen={isSidebarOpen}
         onClose={handleCloseSidebar}
       />
@@ -491,6 +459,7 @@ export default function App() {
         isDesktopSidebarOpen ? 'lg:pl-64' : 'lg:pl-0'
       }`}>
         <Header
+          menuCount={Object.values(navigationCounts).reduce((sum, count) => sum + count, 0)}
           currentUser={currentUser}
           currentTab={currentTab}
           notifications={notifications}

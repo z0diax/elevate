@@ -100,6 +100,43 @@ function findSubmittedNomination(PDO $db, string $appId, array $actor, array $da
     return getFullApplication($db, $appId);
 }
 
+function navigation_counts(PDO $db, array $actor): array {
+    $roles = $actor['roles'];
+    $queries = [];
+    $params = [];
+    $offices = assigned_office_ids($actor);
+    if ($offices && in_array('HEAD_OF_OFFICE', $roles, true)) {
+        $slots = implode(',', array_fill(0, count($offices), '?'));
+        $queries['pendingEndorsement'] = "SELECT COUNT(*) FROM applications WHERE office_id IN ($slots)
+            AND processing_stage = 'Endorsement' AND status IN ('Submitted', 'For Endorsement')";
+        $params = $offices;
+    }
+    if (in_array('EVALUATOR', $roles, true)) {
+        $queries['pendingEvaluation'] = "SELECT COUNT(*) FROM application_evaluator_assignments x
+            JOIN applications a ON a.id = x.application_id WHERE x.evaluator_id = ?
+            AND x.status IN ('Pending', 'In Progress') AND a.processing_stage = 'Evaluation'
+            AND a.status IN ('For Evaluation', 'Under Evaluation')";
+        $params[] = $actor['id'];
+    }
+    if (array_intersect(['ADMINISTRATOR', 'SECRETARIAT'], $roles)) {
+        $queries['pendingVerification'] = "SELECT COUNT(*) FROM applications WHERE processing_stage = 'Document Verification'
+            AND status IN ('Submitted', 'Endorsed', 'For Verification')";
+        $queries['forDeliberation'] = "SELECT COUNT(*) FROM applications WHERE processing_stage = 'Deliberation'
+            AND status IN ('For Deliberation', 'Evaluation Completed', 'Approved')";
+    }
+    if (array_intersect(['HEAD_OF_OFFICE', 'NOMINEE'], $roles)) {
+        $queries['myApplications'] = "SELECT COUNT(*) FROM applications WHERE status <> 'Draft' AND (nominator_id = ? OR nominee_id = ?)";
+        array_push($params, $actor['id'], $actor['id']);
+    }
+    $counts = array_fill_keys(['pendingEndorsement', 'pendingEvaluation', 'pendingVerification', 'forDeliberation', 'myApplications'], 0);
+    if (!$queries) return $counts;
+    $columns = [];
+    foreach ($queries as $name => $sql) $columns[] = "($sql) AS $name";
+    $statement = $db->prepare('SELECT ' . implode(', ', $columns));
+    $statement->execute($params);
+    return array_replace($counts, array_map('intval', $statement->fetch(PDO::FETCH_ASSOC)));
+}
+
 function listApplications(PDO $db, array $actor): array {
     $role = $actor['role'];
     if ($role === 'ADMINISTRATOR') {

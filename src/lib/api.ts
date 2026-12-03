@@ -3,6 +3,7 @@ import {
   InAppNotification, Office, UserProfile,
 } from '../types';
 import { DEFAULT_CERTIFICATE_TEMPLATE_SETTINGS } from './certificateTemplate';
+import { apiRequest } from './api/client';
 import { authApi } from './api/authApi';
 import { activityApi } from './api/activityApi';
 import { applicationsApi } from './api/applicationsApi';
@@ -17,7 +18,13 @@ import {
 
 export { getStageFromStatus } from './api/applicationsApi';
 
+export const emptyNavigationCounts = {
+  pendingEndorsement: 0, pendingEvaluation: 0, pendingVerification: 0, forDeliberation: 0, myApplications: 0,
+};
+export type NavigationCounts = typeof emptyNavigationCounts;
+
 type DashboardSnapshot = {
+  navigationCounts: NavigationCounts;
   currentUser: UserProfile;
   users: UserProfile[];
   applications: Application[];
@@ -47,16 +54,17 @@ export const praiseService = {
       state.currentUser = sessionUser;
       return {
         currentUser: sessionUser, users: [], applications: [], awards: [], offices: [],
-        auditLogs: [], notifications: [], certificateTemplateSettings: DEFAULT_CERTIFICATE_TEMPLATE_SETTINGS,
+        auditLogs: [], notifications: [], navigationCounts: emptyNavigationCounts, certificateTemplateSettings: DEFAULT_CERTIFICATE_TEMPLATE_SETTINGS,
       };
     }
 
-    const [users, applications, awards, offices, certificateTemplateSettings] = await Promise.all([
+    const [users, applications, awards, offices, certificateTemplateSettings, navigationCounts] = await Promise.all([
       loadUsers(),
       loadApplications(),
       loadAwards(),
       loadOffices(),
       loadCertificateTemplateSettings(),
+      apiRequest<NavigationCounts>('applications.php?action=navigation_counts'),
     ]);
 
     const [auditLogs, notifications] = await Promise.all([
@@ -67,6 +75,7 @@ export const praiseService = {
     state.currentUser = sessionUser;
 
     return {
+      navigationCounts,
       currentUser: state.currentUser,
       users,
       applications,

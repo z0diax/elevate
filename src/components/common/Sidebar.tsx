@@ -284,13 +284,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           <Icon size={16} className={isActive ? 'shrink-0 text-white' : 'shrink-0 text-slate-400'} />
                           <span className="safe-long-text text-left">{item.label}</span>
                         </div>
-                        {item.roles.includes(userRole) && item.badge !== undefined && item.badge > 0 && (
+                        {item.badge !== undefined && item.badge > 0 && (
                           <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                              isActive
-                                ? 'bg-white text-blue-700'
-                                : 'bg-slate-800 text-blue-400 border border-slate-700'
-                            }`}
+                            className="shrink-0 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold tabular-nums text-red-700"
                           >
                             {item.badge}
                           </span>

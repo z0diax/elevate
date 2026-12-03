@@ -33,6 +33,8 @@ if ($method === 'GET') {
     $actor = require_auth($db);
     header('Cache-Control: private, no-store');
 
+    if (($_GET['action'] ?? '') === 'navigation_counts') sendResponse(200, navigation_counts($db, $actor));
+
     if (isset($_GET['id'])) {
         // Read the official form, workflow and signature against one committed snapshot.
         $db->beginTransaction();

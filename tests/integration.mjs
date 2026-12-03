@@ -257,7 +257,7 @@ async function main() {
     let user, app;
     try {
       user = expect(await request('/api/auth.php', { method: 'POST', actor: 'admin', json: {
-        full_name: 'Multi Office Head', email: `multi-office-${run}@example.invalid`, role: 'HEAD_OF_OFFICE', password,
+        full_name: 'Multi Office Head', email: `multi-office-${run}@example.invalid`, roles: ['HEAD_OF_OFFICE', 'EVALUATOR'], password,
         office_ids: [id('office-one'), id('office-two'), id('office-one')], must_change_password: false,
       } }), 201, 'create multi-office account');
       assert.deepEqual(user.office_ids, [id('office-one'), id('office-two')]);
@@ -269,6 +269,13 @@ async function main() {
       app = await createNomination('filer', { office_id: id('office-two') });
       expect(await request('/api/documents.php', { method: 'POST', actor: 'filer', form: makeForm(app.id, 'multiple-offices.pdf', pdf) }), 201, 'upload');
       expect(await action(app.id, 'finalize_submission', 'filer'), 200, 'finalize secondary office');
+      const counts = async () => expect(await request('/api/applications.php?action=navigation_counts', { actor: 'multi-head' }), 200, 'navigation counts');
+      const headCounts = await counts();
+      assert.equal(headCounts.pendingEndorsement, 1);
+      for (const role of ['EVALUATOR', 'HEAD_OF_OFFICE']) {
+        expect(await request('/api/auth.php?action=switch_role', { method: 'POST', actor: 'multi-head', json: { role } }), 200, 'open workspace');
+        assert.deepEqual(await counts(), headCounts, 'all assigned workspace counts remain visible');
+      }
       const listed = expect(await request('/api/applications.php', { actor: 'multi-head' }), 200, 'multi office listing');
       assert.ok(listed.some(record => record.id === app.id));
       const documentId = listed.find(record => record.id === app.id).documents[0].id;

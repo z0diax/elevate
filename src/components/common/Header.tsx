@@ -12,6 +12,7 @@ import { NotificationDropdown } from './NotificationDropdown';
 
 interface HeaderProps {
   currentUser: UserProfile;
+  menuCount?: number;
   currentTab?: string;
   notifications: InAppNotification[];
   onMarkNotificationRead: (id: string) => void | Promise<void>;
@@ -32,6 +33,7 @@ const roleStyles: Record<UserRole, string> = {
 
 export const Header: React.FC<HeaderProps> = ({
   currentUser,
+  menuCount = 0,
   currentTab = 'dashboard',
   notifications,
   onMarkNotificationRead,
@@ -93,12 +95,17 @@ export const Header: React.FC<HeaderProps> = ({
           id="mobile-sidebar-toggle-btn"
           onClick={onToggleSidebar}
           title="Toggle sidebar"
-          aria-label="Toggle sidebar"
+          aria-label={menuCount ? `Toggle sidebar, ${menuCount} items` : 'Toggle sidebar'}
           aria-controls="app-sidebar"
           aria-expanded={isSidebarOpen}
-          className="shrink-0 p-1.5 rounded-md text-slate-600 hover:bg-slate-100 cursor-pointer"
+          className="inline-flex shrink-0 items-center gap-0.5 p-1.5 rounded-md text-slate-600 hover:bg-slate-100 cursor-pointer"
         >
           <Menu size={20} />
+          {menuCount > 0 && (
+            <span aria-hidden="true" className="rounded-full bg-red-50 px-1.5 text-[11px] font-bold tabular-nums text-red-700">
+              {menuCount}
+            </span>
+          )}
         </button>
 
         <div className="flex min-w-0 items-center gap-2">

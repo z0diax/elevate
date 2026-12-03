@@ -66,16 +66,16 @@ function RoleAssignment({ value, onChange }: { value: UserRole[]; onChange: (rol
   };
   return (
     <fieldset className="space-y-1">
-      <legend className="mb-1 font-semibold">Assigned roles *</legend>
+      <legend className="mb-1 font-semibold text-slate-700 dark:text-slate-200">Assigned roles *</legend>
       {(Object.keys(USER_ROLE_LABELS) as UserRole[]).map(role => (
-        <label key={role} className="flex items-center gap-2 py-1 cursor-pointer">
+        <label key={role} className="flex items-center gap-2 py-1 text-slate-900 dark:text-slate-100 cursor-pointer">
           <input type="checkbox" checked={value.includes(role)} onChange={event =>
             onChange(event.target.checked ? [...value, role] : value.filter(item => item !== role))
           } />
           <span>{USER_ROLE_LABELS[role]} ({descriptions[role]})</span>
         </label>
       ))}
-      <p className="text-slate-500">{value.length ? 'Default at sign-in: ' + USER_ROLE_LABELS[value[0]] : 'Select at least one role.'}</p>
+      <p className="text-slate-600 dark:text-slate-300">{value.length ? 'Default at sign-in: ' + USER_ROLE_LABELS[value[0]] : 'Select at least one role.'}</p>
     </fieldset>
   );
 }

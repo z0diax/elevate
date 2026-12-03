@@ -8,8 +8,6 @@ import {
   Search,
   ShieldCheck,
 } from 'lucide-react';
-import { authApi } from '../../lib/api/authApi';
-import { showToast } from '../../lib/toast';
 import { NotificationDropdown } from './NotificationDropdown';
 
 interface HeaderProps {
@@ -47,17 +45,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
 
-  const [switchingRole, setSwitchingRole] = useState(false);
-  const switchRole = async (role: UserRole) => {
-    setSwitchingRole(true);
-    try {
-      await authApi.switchRole(role);
-      window.location.reload();
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Unable to switch roles.', 'error');
-      setSwitchingRole(false);
-    }
-  };
+  const assignedRoles = currentUser.roles ?? [currentUser.role];
 
   const unreadNotifs = notifications.filter(notification => !notification.is_read).length;
 
@@ -132,7 +120,7 @@ export const Header: React.FC<HeaderProps> = ({
           <Search size={14} className="text-slate-400 absolute left-2.5 top-2" />
         </div>
 
-        <button
+        {assignedRoles.some(role => role !== 'EVALUATOR') && <button
           id="header-new-nomination-cta-btn"
           aria-label="New nomination"
           onClick={() => onNavigateToTab('new-nomination')}
@@ -140,7 +128,7 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <Plus size={14} />
           <span className="hidden sm:inline">New Nomination</span>
-        </button>
+        </button>}
 
         <div className="relative">
           <button
@@ -184,7 +172,7 @@ export const Header: React.FC<HeaderProps> = ({
                 {currentUser.full_name}
               </p>
               <p className="text-[10px] text-slate-400 truncate">
-                {currentUser.role.replace(/_/g, ' ')}
+                {assignedRoles.map(role => role.replace(/_/g, ' ')).join(' ? ')}
               </p>
             </div>
           </button>
@@ -197,9 +185,13 @@ export const Header: React.FC<HeaderProps> = ({
                     <p className="safe-long-text text-sm font-semibold text-slate-900">{currentUser.full_name}</p>
                     <p className="safe-long-text text-xs text-slate-500">{currentUser.email}</p>
                   </div>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${roleStyles[currentUser.role]}`}>
-                    {currentUser.role.replace(/_/g, ' ')}
-                  </span>
+                  <div aria-label="Assigned roles" className="flex flex-col items-end gap-1">
+                    {assignedRoles.map(role => (
+                      <span key={role} className={`text-[10px] font-bold px-2 py-0.5 rounded border ${roleStyles[role]}`}>
+                        {role.replace(/_/g, ' ')}
+                      </span>
+                    ))}
+                  </div>
                 </div>
 
                 {(currentUser.position_title || currentUser.office_name) && (
@@ -212,15 +204,6 @@ export const Header: React.FC<HeaderProps> = ({
                 )}
               </div>
 
-              {currentUser.roles && currentUser.roles.length > 1 && (
-                <label className="block px-4 py-2 text-xs font-semibold">
-                  Active role
-                  <select className="mt-1 w-full rounded border p-2" value={currentUser.role}
-                    disabled={switchingRole} onChange={event => void switchRole(event.target.value as UserRole)}>
-                    {currentUser.roles.map(role => <option key={role} value={role}>{role.replace(/_/g, ' ')}</option>)}
-                  </select>
-                </label>
-              )}
               <div className="p-2">
                 <button
                   id="logout-btn"

@@ -18,14 +18,15 @@ $actor = require_auth($db);
 
 if ($method === 'GET') {
     $userId = $actor['id'];
-    $role = $actor['role'];
+    $roles = $actor['roles'];
+    $placeholders = implode(',', array_fill(0, count($roles), '?'));
 
     $stmt = $db->prepare("
         SELECT * FROM notifications
-        WHERE user_id = :uid OR (user_id IS NULL AND target_role = :role) OR (user_id IS NULL AND target_role IS NULL)
+        WHERE user_id = ? OR (user_id IS NULL AND target_role IN ($placeholders)) OR (user_id IS NULL AND target_role IS NULL)
         ORDER BY created_at DESC LIMIT 50
     ");
-    $stmt->execute([':uid' => $userId, ':role' => $role]);
+    $stmt->execute(array_merge([$userId], $roles));
 
     $notifications = $stmt->fetchAll();
     foreach ($notifications as &$n) {

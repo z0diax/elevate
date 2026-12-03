@@ -212,8 +212,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   ];
 
-  // Filter items matching user role
-  const visibleItems = navItems.filter(item => item.roles.includes(userRole));
+  const assignedRoles = currentUser?.roles ?? [userRole];
+  const visibleItems = navItems.filter(item => assignedRoles.some(role => item.roles.includes(role)));
 
   // Group by section preserving specified order
   const sectionOrder = ['Main Menu', 'Applications', 'System'];
@@ -284,7 +284,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           <Icon size={16} className={isActive ? 'shrink-0 text-white' : 'shrink-0 text-slate-400'} />
                           <span className="safe-long-text text-left">{item.label}</span>
                         </div>
-                        {item.badge !== undefined && item.badge > 0 && (
+                        {item.roles.includes(userRole) && item.badge !== undefined && item.badge > 0 && (
                           <span
                             className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                               isActive
@@ -315,7 +315,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {currentUser?.full_name || 'Active User'}
               </p>
               <p className="text-[10px] text-slate-400 truncate">
-                {currentUser?.role?.replace(/_/g, ' ') || 'Personnel'}
+                {assignedRoles.map(role => role.replace(/_/g, ' ')).join(' ? ')}
               </p>
             </div>
           </div>

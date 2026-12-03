@@ -1,5 +1,5 @@
 import { hasAssignedOffice } from './lib/userOffices';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Application, ApplicationHistory, Award, CertificateTemplateSettings, InAppNotification, Office, UserProfile } from './types';
 import { DEFAULT_CERTIFICATE_TEMPLATE_SETTINGS } from './lib/certificateTemplate';
 import { pdfGenerator } from './lib/pdfGenerator';
@@ -351,10 +351,57 @@ export default function App() {
     }
   }, [isDesktopViewport]);
 
-  const handleOpenNominationForm = useCallback(() => {
-    setOpenNominationFormRequested(true);
-    setCurrentTab(currentUser?.role === 'NOMINEE' ? 'my-applications' : 'new-nomination');
-  }, [currentUser?.role]);
+  const openingWorkspace = useRef(false);
+  const openWorkspace = async (tab: string, options: { applicationId?: string; newForm?: boolean } = {}) => {
+    if (!currentUser || openingWorkspace.current) return;
+    const roles = currentUser.roles ?? [currentUser.role];
+    // Some destinations are shared. Prefer the role that provides the complete view.
+    const preferred = tab === 'my-applications' ? 'NOMINEE'
+      : tab === 'secretariat-workbench' ? 'SECRETARIAT'
+      : roles.includes('ADMINISTRATOR') && ROLE_TABS.ADMINISTRATOR.has(tab) ? 'ADMINISTRATOR'
+      : currentUser.role;
+    const role = [preferred, currentUser.role, ...roles].find(candidate =>
+      roles.includes(candidate) && ROLE_TABS[candidate].has(tab));
+    if (!role) {
+      showToast('This workspace is unavailable for your assigned roles.', 'error');
+      return;
+    }
+    if (role !== currentUser.role) {
+      openingWorkspace.current = true;
+      setIsLoading(true);
+      try {
+        await praiseService.switchRole(role);
+        const snapshot = await praiseService.bootstrap();
+        if (!snapshot || snapshot.currentUser.role !== role) {
+          window.location.reload();
+          return;
+        }
+        applyStateFromService(snapshot.currentUser, true);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Unable to open this workspace.', 'error');
+        // Reload session state if a role changed before the data refresh failed.
+        await bootstrapSession().catch(() => window.location.reload());
+        return;
+      } finally {
+        openingWorkspace.current = false;
+        setIsLoading(false);
+      }
+    }
+    const nomination = tab === 'my-applications' || tab === 'new-nomination';
+    setOpenNominationFormRequested(Boolean(options.newForm));
+    setNominationNotificationId(nomination ? options.applicationId : undefined);
+    setNotificationViewerId(!nomination && ['all-applications', 'verification', 'endorsements'].includes(tab) ? options.applicationId : undefined);
+    setCurrentTab(tab);
+  };
+
+  const openSubmission = (applicationId?: string) => {
+    if (!currentUser) return;
+    const roles = currentUser.roles ?? [currentUser.role];
+    const tab = roles.includes('NOMINEE') ? 'my-applications' : 'new-nomination';
+    void openWorkspace(tab, { applicationId, newForm: !applicationId });
+  };
+
+  const handleOpenNominationForm = () => openSubmission();
 
   const pendingEndorsementCount = applications.filter(application => {
     const isSameOffice = Boolean(currentUser && hasAssignedOffice(currentUser, application.office_id));
@@ -426,7 +473,7 @@ export default function App() {
       <ToastHost />
       <Sidebar
         currentTab={currentTab}
-        onSelectTab={setCurrentTab}
+        onSelectTab={tab => void openWorkspace(tab)}
         userRole={currentUser.role}
         currentUser={currentUser}
         counts={{
@@ -452,17 +499,11 @@ export default function App() {
           onToggleSidebar={handleToggleSidebar}
           isSidebarOpen={isSidebarOpen}
           onNavigateToTab={(tab, applicationId) => {
-            if (applicationId && (tab === 'my-applications' || tab === 'new-nomination')) {
-              setNominationNotificationId(applicationId);
-              setCurrentTab(currentUser.role === 'NOMINEE' ? 'my-applications' : 'new-nomination');
+            if (tab === 'new-nomination' || (applicationId && tab === 'my-applications')) {
+              openSubmission(applicationId);
               return;
             }
-            if (tab === 'new-nomination') {
-              handleOpenNominationForm();
-              return;
-            }
-            if (applicationId && ['all-applications', 'verification', 'endorsements'].includes(tab)) setNotificationViewerId(applicationId);
-            setCurrentTab(tab);
+            void openWorkspace(tab, { applicationId });
           }}
           onLogout={handleLogout}
         />

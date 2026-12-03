@@ -43,9 +43,17 @@ function praise_start_session(): void {
     if (isset($_SESSION['praise_user_id'])) $_SESSION['last_activity'] = time();
 }
 
+const PROFILE_ROLES = ['ADMINISTRATOR', 'SECRETARIAT', 'HEAD_OF_OFFICE', 'EVALUATOR', 'NOMINEE'];
+
+function assigned_profile_roles(array $user): array {
+    $extra = $user['additional_roles'] ?? '';
+    return array_values(array_unique(array_merge([$user['role']], $extra === '' ? [] : explode(',', $extra))));
+}
+
 function format_profile_record(array $user, ?PDO $db = null): array {
     if ($db) $user = load_profile_offices($db, $user);
-    unset($user['password_hash']);
+    $user['roles'] = assigned_profile_roles($user);
+    unset($user['password_hash'], $user['additional_roles']);
     $user['is_active'] = isset($user['is_active']) ? (bool)$user['is_active'] : true;
     $user['must_change_password'] = isset($user['must_change_password']) ? (bool)$user['must_change_password'] : false;
     return $user;
@@ -85,7 +93,7 @@ function get_session_user($db): ?array {
     }
 
     $stmt = $db->prepare("
-        SELECT id, email, full_name, role, office_id, office_name, position_title,
+        SELECT id, email, full_name, role, additional_roles, office_id, office_name, position_title,
                employee_id, contact_number, barangay, avatar_url, is_active,
                must_change_password, created_at, updated_at, last_login_at
         FROM profiles
@@ -95,12 +103,20 @@ function get_session_user($db): ?array {
     $stmt->execute([':id' => $userId]);
     $user = $stmt->fetch();
 
-    return $user ? format_profile_record($user, $db instanceof PDO ? $db : null) : null;
+    if (!$user) return null;
+    $profile = format_profile_record($user, $db instanceof PDO ? $db : null);
+    if (in_array($_SESSION['active_role'] ?? null, $profile['roles'], true)) {
+        $profile['role'] = $_SESSION['active_role'];
+    } else {
+        unset($_SESSION['active_role']);
+    }
+    return $profile;
 }
 
 function set_auth_session(string $userId): void {
     praise_start_session();
     session_regenerate_id(true);
+    unset($_SESSION['active_role']);
     $_SESSION['praise_user_id'] = $userId;
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     $_SESSION['last_activity'] = time();

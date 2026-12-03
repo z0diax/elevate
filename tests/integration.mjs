@@ -154,6 +154,29 @@ async function main() {
     await login('filer');
   });
   for (const name of ['admin', 'secretary', 'head', 'other-head', 'other-filer', 'A', 'B', 'C', 'D', 'E', 'F']) await login(name);
+  await test('assigned roles grant their workspaces and removal takes effect during a session', async () => {
+    const update = roles => request('/api/auth.php', {
+      method: 'PUT', actor: 'admin', json: { id: id('filer'), roles },
+    });
+    const switchTo = role => request('/api/auth.php?action=switch_role', {
+      method: 'POST', actor: 'filer', json: { role },
+    });
+    try {
+      expect(await update([]), 400, 'require a role');
+      expect(await update(['UNKNOWN']), 400, 'validate all roles');
+      const user = expect(await update(['NOMINEE', 'ADMINISTRATOR', 'EVALUATOR']), 200, 'assign roles');
+      assert.deepEqual(user.roles, ['NOMINEE', 'ADMINISTRATOR', 'EVALUATOR']);
+      expect(await switchTo('SECRETARIAT'), 403, 'deny unassigned role');
+      expect(await switchTo('ADMINISTRATOR'), 200, 'activate secondary administrator role');
+      const evaluators = expect(await request('/api/auth.php?role=EVALUATOR', { actor: 'filer' }), 200, 'administrator user directory');
+      assert.ok(evaluators.some(profile => profile.id === id('A')));
+      assert.ok(evaluators.some(profile => profile.id === id('filer')));
+    } finally {
+      expect(await update(['NOMINEE']), 200, 'restore roles');
+    }
+    assert.equal(expect(await request('/api/auth.php?action=current', { actor: 'filer' }), 200, 'revoked workspace').role, 'NOMINEE');
+    expect(await switchTo('ADMINISTRATOR'), 403, 'revoked role cannot be selected');
+  });
   await test('login rate limits return generic errors, Retry-After and preserve existing sessions', async () => {
     const email = `missing-throttle-${run}@example.invalid`;
     for (let attempt = 1; attempt <= 8; attempt++) {

@@ -8,6 +8,8 @@ import {
   Search,
   ShieldCheck,
 } from 'lucide-react';
+import { authApi } from '../../lib/api/authApi';
+import { showToast } from '../../lib/toast';
 import { NotificationDropdown } from './NotificationDropdown';
 
 interface HeaderProps {
@@ -44,6 +46,18 @@ export const Header: React.FC<HeaderProps> = ({
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
+
+  const [switchingRole, setSwitchingRole] = useState(false);
+  const switchRole = async (role: UserRole) => {
+    setSwitchingRole(true);
+    try {
+      await authApi.switchRole(role);
+      window.location.reload();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Unable to switch roles.', 'error');
+      setSwitchingRole(false);
+    }
+  };
 
   const unreadNotifs = notifications.filter(notification => !notification.is_read).length;
 
@@ -198,6 +212,15 @@ export const Header: React.FC<HeaderProps> = ({
                 )}
               </div>
 
+              {currentUser.roles && currentUser.roles.length > 1 && (
+                <label className="block px-4 py-2 text-xs font-semibold">
+                  Active role
+                  <select className="mt-1 w-full rounded border p-2" value={currentUser.role}
+                    disabled={switchingRole} onChange={event => void switchRole(event.target.value as UserRole)}>
+                    {currentUser.roles.map(role => <option key={role} value={role}>{role.replace(/_/g, ' ')}</option>)}
+                  </select>
+                </label>
+              )}
               <div className="p-2">
                 <button
                   id="logout-btn"

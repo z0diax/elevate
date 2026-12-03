@@ -222,6 +222,7 @@ CREATE TABLE \`profiles\` (
   \`email\` VARCHAR(255) NOT NULL UNIQUE,
   \`full_name\` VARCHAR(255) NOT NULL,
   \`role\` ENUM('ADMINISTRATOR', 'SECRETARIAT', 'HEAD_OF_OFFICE', 'EVALUATOR', 'NOMINEE') NOT NULL,
+  additional_roles SET('ADMINISTRATOR', 'SECRETARIAT', 'HEAD_OF_OFFICE', 'EVALUATOR', 'NOMINEE') NOT NULL DEFAULT '',
   \`office_id\` VARCHAR(64) DEFAULT NULL,
   \`office_name\` VARCHAR(255) DEFAULT NULL,
   \`position_title\` VARCHAR(255) DEFAULT NULL,
@@ -236,9 +237,9 @@ CREATE TABLE \`profiles\` (
 `;
 
   if (data.users.length > 0) {
-    sql += `INSERT INTO \`profiles\` (\`id\`, \`email\`, \`full_name\`, \`role\`, \`office_id\`, \`office_name\`, \`position_title\`, \`employee_id\`, \`contact_number\`, \`barangay\`) VALUES\n`;
+    sql += `INSERT INTO \`profiles\` (\`id\`, \`email\`, \`full_name\`, \`role\`, additional_roles, \`office_id\`, \`office_name\`, \`position_title\`, \`employee_id\`, \`contact_number\`, \`barangay\`) VALUES\n`;
     const userRows = data.users.map(u => 
-      `(${escapeSql(u.id)}, ${escapeSql(u.email)}, ${escapeSql(u.full_name)}, ${escapeSql(u.role)}, ${escapeSql(u.office_id)}, ${escapeSql(u.office_name)}, ${escapeSql(u.position_title)}, ${escapeSql(u.employee_id)}, ${escapeSql(u.contact_number)}, ${escapeSql(u.barangay)})`
+      `(${escapeSql(u.id)}, ${escapeSql(u.email)}, ${escapeSql(u.full_name)}, ${escapeSql(u.role)}, ${escapeSql((u.roles ?? []).filter(role => role !== u.role).join(','))}, ${escapeSql(u.office_id)}, ${escapeSql(u.office_name)}, ${escapeSql(u.position_title)}, ${escapeSql(u.employee_id)}, ${escapeSql(u.contact_number)}, ${escapeSql(u.barangay)})`
     );
     sql += userRows.join(',\n') + ';\n\n';
   }

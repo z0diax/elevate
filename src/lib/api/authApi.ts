@@ -10,6 +10,13 @@ type CreateUserPayload = Omit<UserProfile, 'id' | 'created_at'> & {
 };
 
 export const authApi = {
+  async switchRole(role: UserRole): Promise<void> {
+    await apiRequest('auth.php?action=switch_role', {
+      method: 'POST',
+      body: JSON.stringify({ role }),
+    });
+  },
+
   async changePassword(currentPassword: string, newPassword: string): Promise<UserProfile> {
     const response = await apiRequest<any>('auth.php?action=change_password', {
       method: 'POST',
@@ -79,12 +86,12 @@ export const authApi = {
     return createdUser;
   },
 
-  async updateUserRole(userId: string, newRole: UserRole, officeId?: string, officeName?: string, password?: string, officeIds?: string[]): Promise<UserProfile> {
+  async updateUserRole(userId: string, roles: UserRole[], officeId?: string, officeName?: string, password?: string, officeIds?: string[]): Promise<UserProfile> {
     const updatedUser = normalizeUser(await apiRequest<any>('auth.php', {
       method: 'PUT',
       body: JSON.stringify({
         id: userId,
-        role: newRole,
+        roles,
         office_ids: officeIds,
         office_id: officeId || null,
         office_name: officeName || null,

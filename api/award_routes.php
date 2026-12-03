@@ -11,7 +11,7 @@ $actor = require_auth($db, ['ADMINISTRATOR', 'SECRETARIAT']);
 $method = $_SERVER['REQUEST_METHOD'];
 
 if ($method === 'GET' && ($_GET['action'] ?? '') === 'evaluators') {
-    $stmt = $db->query("SELECT id, full_name, office_name FROM profiles WHERE role = 'EVALUATOR' AND is_active = 1 ORDER BY full_name");
+    $stmt = $db->query("SELECT id, full_name, office_name FROM profiles WHERE (role = 'EVALUATOR' OR FIND_IN_SET('EVALUATOR', additional_roles)) AND is_active = 1 ORDER BY full_name");
     sendResponse(200, $stmt->fetchAll());
 }
 
@@ -45,7 +45,7 @@ foreach ($ids as $id) {
 }
 if (count(array_unique($ids)) !== $count) sendResponse(400, [], 'Select distinct evaluators.');
 $placeholders = implode(',', array_fill(0, count($ids), '?'));
-$valid = $db->prepare("SELECT COUNT(*) FROM profiles WHERE role = 'EVALUATOR' AND is_active = 1 AND id IN ($placeholders)");
+$valid = $db->prepare("SELECT COUNT(*) FROM profiles WHERE (role = 'EVALUATOR' OR FIND_IN_SET('EVALUATOR', additional_roles)) AND is_active = 1 AND id IN ($placeholders)");
 $valid->execute($ids);
 if ((int)$valid->fetchColumn() !== $count) sendResponse(400, [], 'All selected evaluators must have active evaluator accounts.');
 

@@ -39,7 +39,7 @@ function handle_assign_evaluators(PDO $db, array $actor, array $data, string $ap
             $db->rollBack();
             sendResponse(409, [], 'Evaluation routing has not been configured or enabled for this award.');
         }
-        $members = $db->prepare("SELECT p.id FROM award_route_evaluators are JOIN profiles p ON p.id = are.evaluator_id WHERE are.route_id = :route_id AND are.is_active = 1 AND p.is_active = 1 AND p.role = 'EVALUATOR' ORDER BY are.sequence_no");
+        $members = $db->prepare("SELECT p.id FROM award_route_evaluators are JOIN profiles p ON p.id = are.evaluator_id WHERE are.route_id = :route_id AND are.is_active = 1 AND p.is_active = 1 AND (p.role = 'EVALUATOR' OR FIND_IN_SET('EVALUATOR', p.additional_roles)) ORDER BY are.sequence_no");
         $members->execute([':route_id' => $route['id']]);
         $evaluatorIds = $members->fetchAll(PDO::FETCH_COLUMN);
         if (count($evaluatorIds) !== (int)$route['required_evaluators']) {
@@ -128,11 +128,11 @@ function reassign_application_evaluator(PDO $db, array $actor, string $appId, st
             }
         }
 
-        $replacementStmt = $db->prepare('SELECT id, full_name, role, is_active FROM profiles WHERE id = :id FOR UPDATE');
+        $replacementStmt = $db->prepare('SELECT id, full_name, role, additional_roles, is_active FROM profiles WHERE id = :id FOR UPDATE');
         $replacementStmt->execute([':id' => $newEvaluatorId]);
         $replacement = $replacementStmt->fetch(PDO::FETCH_ASSOC);
         if (!$replacement) throw new EvaluatorReassignmentError(404, 'Replacement evaluator not found.');
-        if ($replacement['role'] !== 'EVALUATOR') throw new EvaluatorReassignmentError(400, 'Replacement account must have the Evaluator role.');
+        if (!in_array('EVALUATOR', assigned_profile_roles($replacement), true)) throw new EvaluatorReassignmentError(400, 'Replacement account must have the Evaluator role.');
         if (!(bool)$replacement['is_active']) throw new EvaluatorReassignmentError(409, 'Replacement evaluator account is inactive.');
 
         $oldProfileStmt = $db->prepare('SELECT full_name FROM profiles WHERE id = :id');

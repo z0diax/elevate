@@ -21,6 +21,18 @@ if (!$db) {
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
 
+function normalize_role_assignment(array &$data): void {
+    if (!array_key_exists('roles', $data)) return;
+    $roles = $data['roles'];
+    if (!is_array($roles) || !$roles || !array_is_list($roles)) sendResponse(400, [], 'Select at least one role.');
+    foreach ($roles as $role) {
+        if (!in_array($role, PROFILE_ROLES, true)) sendResponse(400, [], 'Invalid user role.');
+    }
+    $roles = array_values(array_unique($roles));
+    $data['role'] = $roles[0];
+    $data['additional_roles'] = implode(',', array_slice($roles, 1));
+}
+
 if ($method === 'GET') {
     if ($action === 'registration_offices') {
         $stmt = $db->query('SELECT id, name FROM offices WHERE is_active = 1 ORDER BY name ASC');
@@ -44,7 +56,7 @@ if ($method === 'GET') {
             sendResponse(403, [], 'You are not authorized to view this user.');
         }
         $stmt = $db->prepare("
-            SELECT id, email, full_name, role, office_id, office_name, position_title,
+            SELECT id, email, full_name, role, additional_roles, office_id, office_name, position_title,
                    employee_id, contact_number, barangay, avatar_url, is_active,
                    must_change_password, created_at, updated_at, last_login_at
             FROM profiles
@@ -67,7 +79,7 @@ if ($method === 'GET') {
     $role = $_GET['role'] ?? null;
     if ($role !== null && !in_array($role, ['ADMINISTRATOR', 'SECRETARIAT', 'HEAD_OF_OFFICE', 'EVALUATOR', 'NOMINEE'], true)) sendResponse(400, [], 'Invalid user role.');
     $sql = "
-        SELECT id, email, full_name, role, office_id, office_name, position_title,
+        SELECT id, email, full_name, role, additional_roles, office_id, office_name, position_title,
                employee_id, contact_number, barangay, avatar_url, is_active,
                must_change_password, created_at, updated_at, last_login_at
         FROM profiles
@@ -75,8 +87,9 @@ if ($method === 'GET') {
     $params = [];
 
     if ($role) {
-        $sql .= " WHERE role = :role";
+        $sql .= " WHERE role = :role OR FIND_IN_SET(:extra_role, additional_roles)";
         $params[':role'] = $role;
+        $params[':extra_role'] = $role;
     }
 
     $sql .= " ORDER BY full_name ASC";
@@ -120,6 +133,14 @@ if ($method === 'POST') {
         $profile = format_profile_record($user, $db);
         $profile['csrf_token'] = get_or_create_csrf_token();
         sendResponse(200, $profile, 'Login successful.');
+    }
+
+    if ($action === 'switch_role') {
+        $actor = require_auth($db);
+        requireFields($data, ['role']);
+        if (!in_array($data['role'] ?? null, $actor['roles'], true)) sendResponse(403, [], 'This role is not assigned to your account.');
+        $_SESSION['active_role'] = $data['role'];
+        sendResponse(200, ['role' => $data['role']]);
     }
 
     if ($action === 'logout') {
@@ -206,7 +227,7 @@ if ($method === 'POST') {
             sendInternalError($e, 'auth.php:register_nominee', 'Failed to create nominee account.');
         }
 
-        $stmt = $db->prepare("\n            SELECT id, email, full_name, role, office_id, office_name, position_title,\n                   employee_id, contact_number, barangay, avatar_url, is_active,\n                   must_change_password, created_at, updated_at, last_login_at\n            FROM profiles\n            WHERE id = :id\n        ");
+        $stmt = $db->prepare("\n            SELECT id, email, full_name, role, additional_roles, office_id, office_name, position_title,\n                   employee_id, contact_number, barangay, avatar_url, is_active,\n                   must_change_password, created_at, updated_at, last_login_at\n            FROM profiles\n            WHERE id = :id\n        ");
         $stmt->execute([':id' => $id]);
         $user = $stmt->fetch();
 
@@ -219,8 +240,9 @@ if ($method === 'POST') {
     }
 
     require_auth($db, ['ADMINISTRATOR']);
-    requireFields($data, ['full_name', 'email', 'role', 'password', 'office_ids', 'office_id', 'office_name', 'position_title', 'employee_id', 'contact_number', 'barangay', 'is_active', 'must_change_password']);
+    requireFields($data, ['full_name', 'email', 'roles', 'role', 'password', 'office_ids', 'office_id', 'office_name', 'position_title', 'employee_id', 'contact_number', 'barangay', 'is_active', 'must_change_password']);
 
+    normalize_role_assignment($data);
     if (empty($data['full_name']) || empty($data['email']) || empty($data['role']) || empty($data['password'])) {
         sendResponse(400, [], 'full_name, email, role, and password are required.');
     }
@@ -239,10 +261,10 @@ if ($method === 'POST') {
     $id = 'usr-' . time() . '-' . rand(100, 999);
     $stmt = $db->prepare("
         INSERT INTO profiles (
-            id, email, full_name, role, office_id, office_name, position_title,
+            id, email, full_name, role, additional_roles, office_id, office_name, position_title,
             employee_id, contact_number, barangay, password_hash, is_active, must_change_password
         ) VALUES (
-            :id, :email, :full_name, :role, :office_id, :office_name, :position_title,
+            :id, :email, :full_name, :role, :additional_roles, :office_id, :office_name, :position_title,
             :employee_id, :contact_number, :barangay, :password_hash, :is_active, :must_change_password
         )
     ");
@@ -254,6 +276,7 @@ if ($method === 'POST') {
             ':email' => trim((string)$data['email']),
             ':full_name' => trim((string)$data['full_name']),
             ':role' => $data['role'],
+            ':additional_roles' => $data['additional_roles'] ?? '',
             ':office_id' => $data['office_id'] ?? null,
             ':office_name' => $data['office_name'] ?? null,
             ':position_title' => $data['position_title'] ?? null,
@@ -273,7 +296,7 @@ if ($method === 'POST') {
     }
 
     $stmt = $db->prepare("
-        SELECT id, email, full_name, role, office_id, office_name, position_title,
+        SELECT id, email, full_name, role, additional_roles, office_id, office_name, position_title,
                employee_id, contact_number, barangay, avatar_url, is_active,
                must_change_password, created_at, updated_at, last_login_at
         FROM profiles
@@ -289,7 +312,8 @@ if ($method === 'PUT') {
     require_auth($db, ['ADMINISTRATOR']);
 
     $data = getJsonInput();
-    requireFields($data, ['id', 'full_name', 'role', 'office_ids', 'office_id', 'office_name', 'position_title', 'employee_id', 'contact_number', 'barangay', 'is_active', 'must_change_password', 'password']);
+    requireFields($data, ['id', 'full_name', 'roles', 'role', 'office_ids', 'office_id', 'office_name', 'position_title', 'employee_id', 'contact_number', 'barangay', 'is_active', 'must_change_password', 'password']);
+    normalize_role_assignment($data);
     if (empty($data['id'])) {
         sendResponse(400, [], 'User id is required for update.');
     }
@@ -326,6 +350,7 @@ if ($method === 'PUT') {
             UPDATE profiles SET
                 full_name = COALESCE(:full_name, full_name),
                 role = COALESCE(:role, role),
+                additional_roles = COALESCE(:additional_roles, additional_roles),
                 office_id = CASE WHEN :has_office_id_assignment = 1 THEN :office_id ELSE office_id END,
                 office_name = CASE WHEN :has_office_name_assignment = 1 THEN :office_name ELSE office_name END,
                 position_title = COALESCE(:position_title, position_title),
@@ -342,6 +367,7 @@ if ($method === 'PUT') {
             ':id' => $data['id'],
             ':full_name' => $fields['full_name'],
             ':role' => $fields['role'],
+            ':additional_roles' => isset($data['role']) ? ($data['additional_roles'] ?? '') : null,
             ':office_id' => $fields['office_id'],
             ':office_name' => $fields['office_name'],
             ':has_office_id_assignment' => $hasOfficeAssignment,
@@ -366,7 +392,7 @@ if ($method === 'PUT') {
         }
 
         $stmt = $db->prepare("
-            SELECT id, email, full_name, role, office_id, office_name, position_title,
+            SELECT id, email, full_name, role, additional_roles, office_id, office_name, position_title,
                    employee_id, contact_number, barangay, avatar_url, is_active,
                    must_change_password, created_at, updated_at, last_login_at
             FROM profiles
@@ -403,7 +429,7 @@ if ($method === 'DELETE') {
         sendResponse(403, [], 'You cannot delete your own account.');
     }
 
-    $stmt = $db->prepare('SELECT id, role, is_active FROM profiles WHERE id = :id LIMIT 1');
+    $stmt = $db->prepare('SELECT id, role, additional_roles, is_active FROM profiles WHERE id = :id LIMIT 1');
     $stmt->execute([':id' => $userId]);
     $targetUser = $stmt->fetch();
 
@@ -411,8 +437,8 @@ if ($method === 'DELETE') {
         sendResponse(404, [], 'User not found.');
     }
 
-    if ($targetUser['role'] === 'ADMINISTRATOR' && (bool)$targetUser['is_active']) {
-        $activeAdminCount = (int)$db->query("SELECT COUNT(*) FROM profiles WHERE role = 'ADMINISTRATOR' AND is_active = 1")->fetchColumn();
+    if (in_array('ADMINISTRATOR', assigned_profile_roles($targetUser), true) && (bool)$targetUser['is_active']) {
+        $activeAdminCount = (int)$db->query("SELECT COUNT(*) FROM profiles WHERE (role = 'ADMINISTRATOR' OR FIND_IN_SET('ADMINISTRATOR', additional_roles)) AND is_active = 1")->fetchColumn();
         if ($activeAdminCount <= 1) {
             sendResponse(409, [], 'At least one active administrator account must remain.');
         }

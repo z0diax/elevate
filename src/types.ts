@@ -5,6 +5,7 @@ export interface UserProfile {
   email: string;
   full_name: string;
   role: UserRole;
+  roles?: UserRole[];
   office_ids?: string[];
   office_names?: string[];
   office_id?: string;

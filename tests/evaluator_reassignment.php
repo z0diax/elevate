@@ -30,7 +30,7 @@ $db = (new Database())->getConnection();
 if (!$db) throw new RuntimeException('MySQL is required for the reassignment regression test.');
 // These tables exist only in this connection and shadow permanent tables.
 $db->exec('CREATE TEMPORARY TABLE applications (id VARCHAR(64) PRIMARY KEY, application_number VARCHAR(64), status VARCHAR(64), processing_stage VARCHAR(64), nominator_id VARCHAR(64), nominee_id VARCHAR(64), office_id VARCHAR(64), assigned_evaluators JSON NULL, final_weighted_score DECIMAL(5,2) NULL, updated_at DATETIME NULL) ENGINE=InnoDB');
-$db->exec('CREATE TEMPORARY TABLE profiles (id VARCHAR(64) PRIMARY KEY, full_name VARCHAR(255), role VARCHAR(50), is_active TINYINT) ENGINE=InnoDB');
+$db->exec('CREATE TEMPORARY TABLE profiles (id VARCHAR(64) PRIMARY KEY, full_name VARCHAR(255), role VARCHAR(50), additional_roles VARCHAR(100), is_active TINYINT) ENGINE=InnoDB');
 $db->exec('CREATE TEMPORARY TABLE application_evaluator_assignments (id VARCHAR(64) PRIMARY KEY, application_id VARCHAR(64), evaluator_id VARCHAR(64), route_id VARCHAR(64) NULL, sequence_no INT, status VARCHAR(50), assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP, completed_at DATETIME NULL, UNIQUE KEY uq_application_evaluator (application_id, evaluator_id)) ENGINE=InnoDB');
 $db->exec('CREATE TEMPORARY TABLE application_history (id VARCHAR(64) PRIMARY KEY, application_id VARCHAR(64), user_id VARCHAR(64), user_name VARCHAR(255), user_role VARCHAR(50), action VARCHAR(100), previous_status VARCHAR(64), new_status VARCHAR(64), remarks TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
 $db->exec('CREATE TEMPORARY TABLE notifications (id VARCHAR(64) PRIMARY KEY, user_id VARCHAR(64), target_role VARCHAR(50), application_id VARCHAR(64), application_number VARCHAR(64), title VARCHAR(255), message TEXT, link_tab VARCHAR(100)) ENGINE=InnoDB');
@@ -47,7 +47,7 @@ function fixture(PDO $db, string $oldStatus = 'Pending'): void {
     $users = [
         ['admin', 'Test Administrator', 'ADMINISTRATOR', 1],
         ['A', 'Evaluator A', 'EVALUATOR', 1], ['B', 'Evaluator B', 'EVALUATOR', 1],
-        ['C', 'Evaluator C', 'EVALUATOR', 1], ['D', 'Evaluator D', 'EVALUATOR', 1],
+        ['C', 'Evaluator C', 'EVALUATOR', 1], ['D', 'Evaluator D', 'NOMINEE', 1],
         ['E', 'Inactive Evaluator', 'EVALUATOR', 0],
         ['head', 'Office Head', 'HEAD_OF_OFFICE', 1],
         ['secretariat', 'Secretariat User', 'SECRETARIAT', 1],
@@ -55,6 +55,7 @@ function fixture(PDO $db, string $oldStatus = 'Pending'): void {
     ];
     $profileInsert = $db->prepare('INSERT INTO profiles (id, full_name, role, is_active) VALUES (?, ?, ?, ?)');
     foreach ($users as $user) $profileInsert->execute($user);
+    $db->exec("UPDATE profiles SET additional_roles = 'EVALUATOR' WHERE id = 'D'");
     $assignmentInsert = $db->prepare('INSERT INTO application_evaluator_assignments (id, application_id, evaluator_id, route_id, sequence_no, status) VALUES (?, ?, ?, ?, ?, ?)');
     foreach ([['A', 'Pending', 1], ['B', 'Pending', 2], ['C', $oldStatus, 3]] as [$id, $status, $sequence]) {
         $assignmentInsert->execute(["assign-{$id}", 'app-1', $id, 'route-1', $sequence, $status]);

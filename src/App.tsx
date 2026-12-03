@@ -146,8 +146,8 @@ export default function App() {
     setCertificateTemplateSettings(nextCertificateTemplateSettings);
     pdfGenerator.setCertificateTemplateSettings(nextCertificateTemplateSettings);
     setCurrentUser(user);
-    if (user && !preserveTab) {
-      setCurrentTab(getRestoredTab(user));
+    if (user) {
+      setCurrentTab(tab => preserveTab && ROLE_TABS[user.role].has(tab) ? tab : getRestoredTab(user));
     }
   }, []);
 
@@ -502,7 +502,7 @@ export default function App() {
           {(currentTab === 'secretariat-workbench' || currentTab === 'verification') && (
             <SecretariatDashboard
               applications={applications}
-              evaluators={users.filter(user => user.role === 'EVALUATOR' && user.is_active !== false)}
+              evaluators={users.filter(user => (user.roles ?? [user.role]).includes('EVALUATOR') && user.is_active !== false)}
               awards={awards}
               currentUser={currentUser}
               onRefreshData={refreshData}

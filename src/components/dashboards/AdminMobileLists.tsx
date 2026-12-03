@@ -88,7 +88,7 @@ export function AdminMobileUsers({ users, currentUserId, isSaving, onEdit, onDel
     {users.map(user => <article key={user.id} className="min-w-0 space-y-4 p-4">
       <div><h4 className="break-words text-base font-bold text-slate-900 dark:text-white">{user.full_name}</h4><p className="mt-1 break-all text-sm text-slate-500">{user.email}</p></div>
       <Details fields={[
-        ['Assigned role', user.role.replace(/_/g, ' ')], ['Assigned offices', user.office_names?.join(', ') || user.office_name || 'Unassigned'],
+        ['Assigned roles', (user.roles ?? [user.role]).map(role => role.replace(/_/g, ' ')).join(', ')], ['Assigned offices', user.office_names?.join(', ') || user.office_name || 'Unassigned'],
       ]} />
       <div className="grid grid-cols-2 gap-2">
         <button type="button" className={actionClass} onClick={() => onEdit(user)}>Change role</button>

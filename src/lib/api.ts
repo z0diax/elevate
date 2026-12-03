@@ -64,7 +64,7 @@ export const praiseService = {
       loadNotifications(sessionUser),
     ]);
 
-    state.currentUser = users.find(user => user.id === sessionUser.id) || sessionUser;
+    state.currentUser = sessionUser;
 
     return {
       currentUser: state.currentUser,

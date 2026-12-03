@@ -13,6 +13,7 @@ export function normalizeUser(user: any): UserProfile {
     email: String(user.email),
     full_name: String(user.full_name),
     role: user.role as UserRole,
+    roles: user.roles ?? [user.role],
     office_ids: Array.isArray(user.office_ids) ? user.office_ids.map(String) : (user.office_id ? [String(user.office_id)] : []),
     office_names: Array.isArray(user.office_names) ? user.office_names.map(String) : (user.office_name ? [String(user.office_name)] : []),
     office_id: user.office_id || undefined,

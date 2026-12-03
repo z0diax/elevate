@@ -224,10 +224,10 @@ function finalize_nomination_revision(PDO $db, array $application, array $reques
     $message = 'Nomination ' . $application['application_number'] . ' has been revised and resubmitted for processing.';
     notify_nomination_revision($db, $application, $request['requested_by'], null, $title, $message, 'all-applications');
     if ($retainEndorsement) {
-        $secretariat = $db->query("SELECT id FROM profiles WHERE role = 'SECRETARIAT' AND is_active = 1")->fetchAll();
+        $secretariat = $db->query("SELECT id FROM profiles WHERE (role = 'SECRETARIAT' OR FIND_IN_SET('SECRETARIAT', additional_roles)) AND is_active = 1")->fetchAll();
         foreach ($secretariat as $recipient) notify_nomination_revision($db, $application, $recipient['id'], null, $title, $message, 'verification');
     } else {
-        $heads = revision_rows($db, "SELECT DISTINCT p.id FROM profiles p LEFT JOIN profile_offices po ON po.profile_id = p.id WHERE p.role = 'HEAD_OF_OFFICE' AND p.is_active = 1 AND COALESCE(po.office_id, p.office_id) = ?", (string)($updated['office_id'] ?? $application['office_id']));
+        $heads = revision_rows($db, "SELECT DISTINCT p.id FROM profiles p LEFT JOIN profile_offices po ON po.profile_id = p.id WHERE (p.role = 'HEAD_OF_OFFICE' OR FIND_IN_SET('HEAD_OF_OFFICE', p.additional_roles)) AND p.is_active = 1 AND COALESCE(po.office_id, p.office_id) = ?", (string)($updated['office_id'] ?? $application['office_id']));
         foreach ($heads as $head) notify_nomination_revision($db, $application, $head['id'], null, $title, $message, 'endorsements');
     }
     clean_revision_files($db, $request['id'], array_column($documents, 'file_url'));

@@ -56,6 +56,30 @@ const USER_ROLE_LABELS: Record<UserRole, string> = {
   NOMINEE: 'Nominee',
 };
 
+function RoleAssignment({ value, onChange }: { value: UserRole[]; onChange: (roles: UserRole[]) => void }) {
+  const descriptions: Record<UserRole, string> = {
+    ADMINISTRATOR: 'Full PRAISE system control',
+    SECRETARIAT: 'Document verification and routing',
+    HEAD_OF_OFFICE: 'Department endorsement',
+    EVALUATOR: 'Scoring and assessment',
+    NOMINEE: 'Applicant or volunteer',
+  };
+  return (
+    <fieldset className="space-y-1">
+      <legend className="mb-1 font-semibold">Assigned roles *</legend>
+      {(Object.keys(USER_ROLE_LABELS) as UserRole[]).map(role => (
+        <label key={role} className="flex items-center gap-2 py-1 cursor-pointer">
+          <input type="checkbox" checked={value.includes(role)} onChange={event =>
+            onChange(event.target.checked ? [...value, role] : value.filter(item => item !== role))
+          } />
+          <span>{USER_ROLE_LABELS[role]} ({descriptions[role]})</span>
+        </label>
+      ))}
+      <p className="text-slate-500">{value.length ? 'Default at sign-in: ' + USER_ROLE_LABELS[value[0]] : 'Select at least one role.'}</p>
+    </fieldset>
+  );
+}
+
 const OFFICES_PER_PAGE = 10;
 
 interface AdminDashboardProps {
@@ -151,7 +175,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // User Role Form State
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
-  const [newUserRole, setNewUserRole] = useState<UserRole>('NOMINEE');
+  const [newUserRoles, setNewUserRoles] = useState<UserRole[]>(['NOMINEE']);
   const [newUserOffices, setNewUserOffices] = useState<string[]>([]);
   const [resetPassword, setResetPassword] = useState('');
 
@@ -159,7 +183,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [isCreateUserModalOpen, setIsCreateUserModalOpen] = useState(false);
   const [createUserName, setCreateUserName] = useState('');
   const [createUserEmail, setCreateUserEmail] = useState('');
-  const [createUserRole, setCreateUserRole] = useState<UserRole>('NOMINEE');
+  const [createUserRoles, setCreateUserRoles] = useState<UserRole[]>(['NOMINEE']);
   const [createUserOffices, setCreateUserOffices] = useState<string[]>([]);
   const [createUserPosition, setCreateUserPosition] = useState('');
   const [createUserPassword, setCreateUserPassword] = useState('ChangeMe123!');
@@ -284,7 +308,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const criteriaTotalWeight = awardCriteria.reduce((sum, criterion) => sum + Number(criterion.weight_percentage || 0), 0);
   const sortedUsers = users
-    .filter(user => selectedUserRoleFilter === 'ALL' || user.role === selectedUserRoleFilter)
+    .filter(user => selectedUserRoleFilter === 'ALL' || (user.roles ?? [user.role]).includes(selectedUserRoleFilter))
     .sort((a, b) => {
       if (userSortOrder !== 'name') {
         const roleComparison = USER_ROLE_LABELS[a.role].localeCompare(USER_ROLE_LABELS[b.role]);
@@ -637,7 +661,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const openUserRoleModal = (user: UserProfile) => {
     setEditingUser(user);
-    setNewUserRole(user.role);
+    setNewUserRoles(user.roles ?? [user.role]);
     setNewUserOffices(assignedOfficeIds(user));
     setResetPassword('');
   };
@@ -649,7 +673,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       await praiseService.updateUserRole(
         editingUser.id,
-        newUserRole,
+        newUserRoles,
         newUserOffices[0] || undefined,
         off?.name,
         resetPassword.trim() || undefined,
@@ -657,7 +681,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       );
       setEditingUser(null);
       setResetPassword('');
-      showToast(`User role for ${editingUser.full_name} updated.`);
+      showToast(`Roles for ${editingUser.full_name} updated.`);
       await onRefreshData();
     } catch (error) {
       alert(error instanceof Error ? error.message : 'Failed to update the user account.');
@@ -714,7 +738,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       await praiseService.createUser({
         full_name: createUserName.trim(),
         email: createUserEmail.trim(),
-        role: createUserRole,
+        role: createUserRoles[0],
+        roles: createUserRoles,
         office_ids: createUserOffices,
         office_id: createUserOffices[0] || undefined,
         office_name: selectedOffice?.name,
@@ -729,7 +754,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setIsCreateUserModalOpen(false);
       setCreateUserName('');
       setCreateUserEmail('');
-      setCreateUserRole('NOMINEE');
+      setCreateUserRoles(['NOMINEE']);
       setCreateUserOffices([]);
       setCreateUserPosition('');
       setCreateUserPassword('ChangeMe123!');
@@ -1361,7 +1386,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <td className="max-w-56 break-words px-4 py-3 text-slate-600 dark:text-slate-300">{u.office_names?.join(', ') || u.office_name || '-'}</td>
                     <td className="px-4 py-3">
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300">
-                        {u.role.replace(/_/g, ' ')}
+                        {(u.roles ?? [u.role]).map(role => USER_ROLE_LABELS[role]).join(', ')}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -1813,26 +1838,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="block font-semibold mb-1 text-slate-700 dark:text-slate-200">Role *</label>
-                <select
-                  value={createUserRole}
-                  onChange={e => {
-                    const role = e.target.value as UserRole;
-                    setCreateUserRole(role);
-                    if (role === 'ADMINISTRATOR') {
-                      setCreateUserOffices([]);
-                    }
-                  }}
-                  className="w-full p-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                >
-                  <option value="ADMINISTRATOR">ADMINISTRATOR</option>
-                  <option value="SECRETARIAT">SECRETARIAT</option>
-                  <option value="HEAD_OF_OFFICE">HEAD OF OFFICE</option>
-                  <option value="EVALUATOR">EVALUATOR</option>
-                  <option value="NOMINEE">NOMINEE</option>
-                </select>
-              </div>
+              <RoleAssignment value={createUserRoles} onChange={setCreateUserRoles} />
 
               <OfficeAssignmentSelect offices={offices} value={createUserOffices} onChange={setCreateUserOffices} />
 
@@ -1867,7 +1873,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
               <button
                 onClick={handleCreateUser}
-                disabled={isSaving}
+                disabled={isSaving || !createUserRoles.length}
                 className="px-4 py-2 bg-blue-600 text-white text-xs font-bold rounded-lg disabled:cursor-not-allowed disabled:opacity-70"
               >
                 {isSaving ? 'Creating...' : 'Create User'}
@@ -1882,30 +1888,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Assign Role for {editingUser.full_name}
+              Assign Roles for {editingUser.full_name}
             </h3>
 
             <div className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold mb-1 text-slate-700 dark:text-slate-200">Select Role *</label>
-                <select
-                  value={newUserRole}
-                  onChange={e => {
-                    const role = e.target.value as UserRole;
-                    setNewUserRole(role);
-                    if (role === 'ADMINISTRATOR') {
-                      setNewUserOffices([]);
-                    }
-                  }}
-                  className="w-full p-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                >
-                  <option value="ADMINISTRATOR">ADMINISTRATOR (Full PRAISE System Control)</option>
-                  <option value="SECRETARIAT">SECRETARIAT (Document Verification & Routing)</option>
-                  <option value="HEAD_OF_OFFICE">HEAD OF OFFICE (Department Endorsement)</option>
-                  <option value="EVALUATOR">EVALUATOR (Scoring & Assessment)</option>
-                  <option value="NOMINEE">NOMINEE (Applicant / Volunteer)</option>
-                </select>
-              </div>
+              <RoleAssignment value={newUserRoles} onChange={setNewUserRoles} />
 
               <OfficeAssignmentSelect offices={offices} value={newUserOffices} onChange={setNewUserOffices} />
 
@@ -1933,10 +1920,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
               <button
                 onClick={handleUpdateUserRole}
-                disabled={isSaving}
+                disabled={isSaving || !newUserRoles.length}
                 className="px-4 py-2 bg-blue-600 text-white text-xs font-bold rounded-lg disabled:cursor-not-allowed disabled:opacity-70"
               >
-                {isSaving ? 'Updating...' : 'Update Role'}
+                {isSaving ? 'Updating...' : 'Update Roles'}
               </button>
             </div>
           </div>

@@ -178,6 +178,7 @@ export interface Application {
   award_id: string;
   award_name?: string;
   award_year: number;
+  award_is_on_the_spot?: boolean;
   
   // Nominee Info
   nominee_id?: string;

@@ -8,11 +8,12 @@ interface NominationQueueCardsProps {
   userRole: UserRole;
   onOpen: (application: Application) => void;
   actionLabel: (application: Application) => string | null;
+  renderActions?: (application: Application) => React.ReactNode;
   onRevise?: (application: Application) => void;
   canRevise?: (application: Application) => boolean;
 }
 
-export const NominationQueueCards: React.FC<NominationQueueCardsProps> = ({ applications, userRole, onOpen, actionLabel, onRevise, canRevise }) => (
+export const NominationQueueCards: React.FC<NominationQueueCardsProps> = ({ applications, userRole, onOpen, actionLabel, renderActions, onRevise, canRevise }) => (
   <div className="divide-y divide-slate-100 @5xl:hidden" data-nomination-cards>
     {applications.map(application => (
       <article key={application.id} className="min-w-0 space-y-2 p-4 wrap-anywhere">
@@ -25,6 +26,7 @@ export const NominationQueueCards: React.FC<NominationQueueCardsProps> = ({ appl
         {actionLabel(application) && <button type="button" onClick={() => onOpen(application)} className="min-h-11 w-full rounded-lg border border-blue-200 bg-blue-50 px-4 text-sm font-semibold text-blue-700 hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-blue-600">
           {actionLabel(application)}
         </button>}
+        {renderActions?.(application)}
       </article>
     ))}
   </div>

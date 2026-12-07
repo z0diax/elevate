@@ -153,6 +153,7 @@ export function normalizeApplication(application: any): Application {
     award_id: String(application.award_id),
     award_name: application.award_name || undefined,
     award_year: Number(application.award_year || 0),
+    award_is_on_the_spot: typeof application.award_is_on_the_spot === 'boolean' ? application.award_is_on_the_spot : undefined,
     nominee_id: application.nominee_id || undefined,
     nominee_name: String(application.nominee_name || ''),
     employee_id: application.employee_id || undefined,

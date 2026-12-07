@@ -1,6 +1,7 @@
 import { NominationReferenceButton } from '../nomination/NominationFormViewerModal';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Application, Award, UserProfile } from '../../types';
+import { ConfirmationModal } from '../common/ConfirmationModal';
 import { StatusBadge } from '../common/StatusBadge';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
 import { NominationActionModal } from '../nomination/NominationActionModal';
@@ -10,7 +11,7 @@ import { praiseService } from '../../lib/api';
 import { getAssignedEvaluatorIds, getEvaluatorProgress } from '../../lib/evaluatorAssignments';
 import { showToast } from '../../lib/toast';
 import { pdfGenerator } from '../../lib/pdfGenerator';
-import { Download, Sparkles } from 'lucide-react';
+import { Download, LockKeyhole, Sparkles, Trophy } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 interface DeliberationDashboardProps {
@@ -31,6 +32,18 @@ const DELIBERATION_STATUSES = new Set([
   'Not Approved',
 ]);
 
+function ConferralNote({ message }: { message: string }) {
+  return <p className="flex max-w-xs items-start gap-1.5 text-left text-xs leading-relaxed text-slate-600">
+    <LockKeyhole aria-hidden="true" size={12} className="mt-0.5 shrink-0" />{message}
+  </p>;
+}
+
+function WinnerIndicator() {
+  return <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
+    <Trophy aria-hidden="true" size={13} /> Official winner
+  </span>;
+}
+
 export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
   applications,
   users,
@@ -45,6 +58,36 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
   const [isBusy, setIsBusy] = useState(false);
   const [activeTab, setActiveTab] = useState('decision');
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<{ application: Application; award: Award; remarks: string } | null>(null);
+  const submittingConferral = useRef(false);
+
+  const awardsById = useMemo(() => new Map(awards.map(award => [award.id, award])), [awards]);
+  const winnersByAward = useMemo(() => {
+    const winners = new Map<string, Map<number, Application[]>>();
+    for (const application of applications) {
+      const award = awardsById.get(application.award_id);
+      const onTheSpot = application.award_is_on_the_spot ?? (award && Boolean(award.is_on_the_spot));
+      if (application.status !== 'Awarded' || onTheSpot !== false) continue;
+      const years = winners.get(application.award_id) ?? new Map<number, Application[]>();
+      const conferrals = years.get(application.award_year) ?? [];
+      conferrals.push(application);
+      years.set(application.award_year, conferrals);
+      winners.set(application.award_id, years);
+    }
+    return winners;
+  }, [applications, awardsById]);
+
+  function getConferralNote(application: Application): string | undefined {
+    const winners = winnersByAward.get(application.award_id)?.get(application.award_year);
+    if (!winners?.length) return;
+    if (winners.length > 1) return `Multiple conferrals are on record for award year ${application.award_year}. Committee review is required.`;
+    if (winners[0].id !== application.id) {
+      return `This award has already been conferred to ${winners[0].nominee_name} for award year ${application.award_year}.`;
+    }
+  }
+
+  const isOfficialWinner = (application: Application) =>
+    application.status === 'Awarded' && !getConferralNote(application);
 
   const deliberationApps = useMemo(() => applications
     .filter(application => DELIBERATION_STATUSES.has(application.status))
@@ -63,7 +106,7 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
   }, [deliberationApps, selectedAppId]);
 
   const selectedApp = deliberationApps.find(application => application.id === selectedAppId) || deliberationApps[0];
-  const selectedAward = awards.find(award => award.id === selectedApp?.award_id);
+  const selectedAward = selectedApp ? awardsById.get(selectedApp.award_id) : undefined;
   const isDecisionRecorded = Boolean(selectedApp?.deliberation_decision);
   const assignedIds = selectedApp ? getAssignedEvaluatorIds(selectedApp) : [];
   const submittedById = new Map(
@@ -79,7 +122,7 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
     ? assignedIds.reduce((sum, id) => sum + (submittedById.get(id)?.weighted_percentage || 0), 0) / submittedById.size
     : null;
   const hasQualifyingScore = (application: Application) => {
-    const award = awards.find(item => item.id === application.award_id);
+    const award = awardsById.get(application.award_id);
     return award !== undefined
       && application.final_weighted_score !== undefined
       && application.final_weighted_score !== null
@@ -143,32 +186,61 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
     }
   }
 
-  async function handleConferAward(application: Application) {
-    if (!hasQualifyingScore(application)) {
-      return;
-    }
+  function openConferral(application: Application) {
+    const award = awardsById.get(application.award_id);
+    if (!award || isBusy || application.status !== 'Approved' || !hasQualifyingScore(application) || getConferralNote(application)) return;
+    setConfirmation({
+      application,
+      award,
+      remarks: (isDetailsModalOpen ? resolutionRemarks.trim() : '') || 'Conferred PRAISE Award with plaque of recognition and approved incentive.',
+    });
+  }
+
+  async function handleConferAward() {
+    if (!confirmation || submittingConferral.current) return;
+    const { application, remarks } = confirmation;
+    submittingConferral.current = true;
     setIsBusy(true);
     try {
-      await praiseService.conferAward(
-        application.id,
-        resolutionRemarks.trim() || 'Conferred PRAISE Award with plaque of recognition and approved incentive.'
-      );
+      await praiseService.conferAward(application.id, remarks);
       showToast(`Award conferred for ${application.application_number}.`);
-      await onRefreshData();
-      confetti({
-        particleCount: 120,
-        spread: 80,
-        origin: { y: 0.5 },
-      });
+      confetti({ particleCount: 120, spread: 80, origin: { y: 0.5 } });
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'Failed to confer the award.');
+      showToast(error instanceof Error ? error.message : 'Failed to confer the award.', 'error');
     } finally {
-      setIsBusy(false);
+      try {
+        // Refresh after a conflict as well, so a stale session shows the current winner.
+        await onRefreshData();
+      } catch {
+        showToast('Unable to refresh the ranking. Reload to see the latest conferral status.', 'error');
+      } finally {
+        setConfirmation(null);
+        setIsBusy(false);
+        submittingConferral.current = false;
+      }
     }
   }
 
-  return (
-    <div id="deliberation-dashboard-container" className="space-y-6">
+  function renderConferralAction(application: Application, compact = false) {
+    const note = getConferralNote(application);
+    return <div className={compact ? 'shrink-0' : 'w-full space-y-1.5 sm:w-auto'}>
+      <button
+        type="button"
+        onClick={() => openConferral(application)}
+        disabled={isBusy || !hasQualifyingScore(application) || Boolean(note)}
+        title={!note && !hasQualifyingScore(application) ? 'Score is below the qualifying standard or unavailable.' : undefined}
+        className={`inline-flex items-center justify-center gap-1 font-bold disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600 ${compact
+          ? 'rounded-md bg-amber-500 px-2.5 py-1 text-[11px] text-slate-950 hover:bg-amber-600'
+          : 'min-h-11 w-full rounded-lg bg-blue-600 px-5 text-sm text-white hover:bg-blue-700 sm:w-auto'}`}
+      >
+        {note && <LockKeyhole aria-hidden="true" size={12} />} Confer Award
+      </button>
+      {note && !compact && <ConferralNote message={note} />}
+    </div>;
+  }
+
+  return <>
+    <div id="deliberation-dashboard-container" className="space-y-6" inert={Boolean(confirmation)}>
       <div className="bg-slate-900 rounded-xl p-6 text-white flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs">
         <div>
           <div className="flex items-center gap-2">
@@ -192,10 +264,11 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
         </button>
       </div>
 
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="flex items-center gap-2 overflow-x-auto pb-1" aria-label="Award category filters" role="group">
         <button
           onClick={() => setSelectedAwardFilter('ALL')}
-          className={`px-3.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+          aria-pressed={selectedAwardFilter === 'ALL'}
+          className={`shrink-0 px-3.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
             selectedAwardFilter === 'ALL'
               ? 'bg-blue-600 text-white shadow-xs'
               : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -204,19 +277,26 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
           All Award Categories ({deliberationApps.length})
         </button>
 
-        {awards.map(award => (
+        {awards.map(award => {
+          const conferredYears = [...(winnersByAward.get(award.id)?.keys() ?? [])].sort((left, right) => right - left);
+          return (
           <button
             key={award.id}
             onClick={() => setSelectedAwardFilter(award.id)}
-            className={`px-3.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+            aria-pressed={selectedAwardFilter === award.id}
+            className={`inline-flex shrink-0 items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
               selectedAwardFilter === award.id
                 ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
             }`}
           >
             {award.name}
+            {conferredYears.length > 0 && <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-700">
+              <LockKeyhole aria-hidden="true" size={10} /> Conferred in {conferredYears.join(', ')}
+            </span>}
           </button>
-        ))}
+          );
+        })}
       </div>
 
       <div className="space-y-3">
@@ -225,7 +305,18 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
           </h3>
 
           <div className="@container min-w-0 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-            <NominationQueueCards userRole={currentUser.role} applications={deliberationApps} onOpen={application => { setSelectedAppId(application.id); setActiveTab('decision'); setIsDetailsModalOpen(true); }} actionLabel={application => application.processing_stage === 'Deliberation' ? 'Open committee review' : 'View results'} />
+            <NominationQueueCards
+              userRole={currentUser.role}
+              applications={deliberationApps}
+              onOpen={application => { setSelectedAppId(application.id); setActiveTab('decision'); setIsDetailsModalOpen(true); }}
+              actionLabel={application => application.processing_stage === 'Deliberation' ? 'Open committee review' : 'View Details'}
+              renderActions={application => {
+                if (application.status === 'Approved') return renderConferralAction(application);
+                if (isOfficialWinner(application)) return <WinnerIndicator />;
+                const note = application.status === 'Awarded' && getConferralNote(application);
+                return note ? <ConferralNote message={note} /> : null;
+              }}
+            />
             {deliberationApps.length === 0 && <p className="p-8 text-center text-sm text-slate-500 @5xl:hidden">No nominations are ready for evaluation monitoring.</p>}
             <div className="mobile-scroll-table hidden overflow-x-auto @5xl:block">
               <table className="w-full min-w-[640px] text-left text-xs">
@@ -242,8 +333,9 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
                 <tbody className="divide-y divide-slate-100">
                   {deliberationApps.map((application, index) => {
                     const isSelected = application.id === selectedApp?.id;
-                    const award = awards.find(item => item.id === application.award_id);
+                    const award = awardsById.get(application.award_id);
                     const qualifies = hasQualifyingScore(application);
+                    const conferralNote = getConferralNote(application);
 
                     return (
                       <tr
@@ -260,7 +352,7 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
                         <td className="px-3.5 py-3">
                           <p className="font-bold text-slate-900">{application.nominee_name}</p>
                           <div className="mt-0.5"><NominationReferenceButton applicationId={application.id} referenceNumber={application.application_number} userRole={currentUser.role} /></div>
-                          <p className="text-[11px] text-slate-500">{application.award_name}</p>
+                          <p className="text-[11px] text-slate-500">{application.award_name} ({application.award_year})</p>
                         </td>
                         <td className="px-3.5 py-3 text-slate-600">{application.office_name}</td>
                         <td className="px-3.5 py-3 text-center font-bold font-mono text-sm">
@@ -271,6 +363,10 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
                         </td>
                         <td className="px-3.5 py-3">
                           <StatusBadge status={application.status} size="sm" />
+                          {isOfficialWinner(application) && <div className="mt-1"><WinnerIndicator /></div>}
+                          {application.status === 'Awarded' && conferralNote && (
+                            <div className="mt-1"><ConferralNote message={conferralNote} /></div>
+                          )}
                         </td>
                         <td className="px-3.5 py-3 text-right">
                           <div className="flex items-center justify-end gap-2">
@@ -279,25 +375,13 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
                                 event.stopPropagation();
                                 setSelectedAppId(application.id);
                                 setActiveTab('decision');
-                          setIsDetailsModalOpen(true);
+                                setIsDetailsModalOpen(true);
                               }}
                               className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold rounded-md border border-blue-200 cursor-pointer"
                             >
                               View Details
                             </button>
-                            {application.status === 'Approved' && (
-                            <button
-                              onClick={event => {
-                                event.stopPropagation();
-                                void handleConferAward(application);
-                              }}
-                              disabled={isBusy || !qualifies}
-                              title={!qualifies ? 'Score is below the qualifying standard or unavailable.' : undefined}
-                              className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] font-bold rounded-md shadow-xs transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-70"
-                            >
-                              Confer Award
-                            </button>
-                            )}
+                            {application.status === 'Approved' && renderConferralAction(application, true)}
                             {application.status === 'Awarded' && (
                             <button
                               onClick={event => {
@@ -311,6 +395,9 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
                             </button>
                             )}
                           </div>
+                          {application.status === 'Approved' && conferralNote && (
+                            <div className="ml-auto mt-1.5 max-w-52"><ConferralNote message={conferralNote} /></div>
+                          )}
                         </td>
                       </tr>
                     );
@@ -342,7 +429,7 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
               <button type="button" onClick={() => void handleApprove()} disabled={isBusy || !selectedQualifies} className="min-h-11 w-full rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 sm:w-auto">Approve nomination</button>
             </>
           ) : selectedApp.status === 'Approved' ? (
-            <button type="button" onClick={() => void handleConferAward(selectedApp)} disabled={isBusy || !selectedQualifies} className="min-h-11 w-full rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 sm:w-auto">Confer award</button>
+            renderConferralAction(selectedApp)
           ) : undefined}
         >
           {activeTab === 'decision' && (
@@ -369,6 +456,7 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
                 {selectedApp.deliberation_remarks && <p className="mt-2 break-words whitespace-pre-wrap leading-6">{selectedApp.deliberation_remarks}</p>}
               </div>}
               {selectedApp.processing_stage === 'Evaluation' && <p className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">{evaluationsComplete ? 'All assessments are submitted. Start Deliberation when the committee is ready to lock evaluator scores and record its decision.' : 'The committee decision becomes available when all assigned evaluators submit their scores and Deliberation starts.'}</p>}
+              {isOfficialWinner(selectedApp) && <WinnerIndicator />}
               {selectedApp.status === 'Awarded' && (
                 <button type="button" onClick={() => pdfGenerator.generateAwardCertificate(selectedApp, selectedAward)} className="min-h-11 rounded-lg border border-blue-200 px-4 text-sm font-semibold text-blue-700 hover:bg-blue-50">Generate award certificate</button>
               )}
@@ -413,5 +501,30 @@ export const DeliberationDashboard: React.FC<DeliberationDashboardProps> = ({
       )}
 
     </div>
-  );
+    {confirmation && (
+      <ConfirmationModal
+        isOpen
+        title="Confirm award conferral"
+        message="Confirm the committee's selection and confer the award to this nominee."
+        confirmLabel="Confirm & Confer Award"
+        tone="award"
+        isConfirming={isBusy}
+        onCancel={() => setConfirmation(null)}
+        onConfirm={() => void handleConferAward()}
+      >
+        <dl className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 text-sm">
+          <div className="col-span-2"><dt className="text-xs text-slate-600">Award category</dt><dd className="font-semibold text-slate-950">{confirmation.award.name}</dd></div>
+          <div className="col-span-2"><dt className="text-xs text-slate-600">Nominee</dt><dd className="font-semibold text-slate-950">{confirmation.application.nominee_name}</dd></div>
+          <div><dt className="text-xs text-slate-600">Award year</dt><dd className="font-semibold text-slate-950">{confirmation.application.award_year}</dd></div>
+          <div><dt className="text-xs text-slate-600">Final evaluation score</dt><dd className="font-semibold text-slate-950">{confirmation.application.final_weighted_score?.toFixed(2)}%</dd></div>
+          <div className="col-span-2"><dt className="text-xs text-slate-600">Application reference number</dt><dd className="font-mono text-xs font-semibold text-slate-950">{confirmation.application.application_number}</dd></div>
+        </dl>
+        {!confirmation.award.is_on_the_spot && (
+          <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-5 text-amber-950">
+            Once this award is conferred, no other nominee in this award category will be eligible for award conferral for the same award year.
+          </p>
+        )}
+      </ConfirmationModal>
+    )}
+  </>;
 };

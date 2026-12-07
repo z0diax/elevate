@@ -38,44 +38,63 @@ function handle_deliberation(PDO $db, array $actor, array $data, string $appId, 
     $remarks = trim((string)($data['remarks'] ?? ''));
     $awardNow = !empty($data['award_now']);
 
-    if ($decision === 'Approved') {
-        $awardStmt = $db->prepare('SELECT min_qualifying_score FROM awards WHERE id = :award_id');
-        $awardStmt->execute([':award_id' => $current['award_id']]);
-        $minimumScore = $awardStmt->fetchColumn();
-        $finalScore = $current['final_weighted_score'];
-
-        if ($minimumScore === false || $finalScore === null) {
-            sendResponse(409, [], 'This nomination cannot be approved or awarded without an award qualifying standard and a completed evaluation score.');
-        }
-
-        if ((float)$finalScore < (float)$minimumScore) {
-            sendResponse(409, [], sprintf(
-                'This nomination scored %s%%, below the award qualifying standard of %s%%. It cannot be approved or awarded.',
-                number_format((float)$finalScore, 2),
-                number_format((float)$minimumScore, 2)
-            ));
-        }
+    if ($awardNow && $decision !== 'Approved') {
+        sendResponse(400, [], 'An award can only be conferred after approval.');
     }
 
-    if ($awardNow) {
-        if ($decision !== 'Approved') {
-            sendResponse(400, [], 'An award can only be conferred after approval.');
-        }
-
-        if ($current['status'] !== 'Approved' || $current['deliberation_decision'] !== 'Approved') {
-            sendResponse(409, [], 'Only an approved nomination can be conferred an award.');
-        }
-    } elseif ($current['processing_stage'] !== 'Deliberation' || $current['deliberation_decision'] !== null || $current['status'] !== 'For Deliberation') {
-        sendResponse(409, [], 'A committee decision has already been recorded for this nomination.');
-    }
-
-    $newStatus = $decision === 'Approved' ? ($awardNow ? 'Awarded' : 'Approved') : 'Not Approved';
+    $newStatus = $awardNow ? 'Awarded' : $decision;
     $stage = $awardNow ? 'Awarded' : 'Final Decision';
     $requiredAction = $awardNow ? 'Award conferred and incentive released.' : "Committee decision: {$decision}";
 
-    $db->beginTransaction();
+    // Read committed gives the winner query a fresh snapshot after waiting for
+    // the category lock. TiDB honors the pessimistic hint.
+    $db->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    $db->exec('BEGIN /*T! PESSIMISTIC */');
     try {
-        guard_nomination_processing($db, lock_nomination($db, $appId), $current);
+        $locked = lock_nomination($db, $appId);
+        guard_nomination_processing($db, $locked, $current);
+
+        if ($decision === 'Approved') {
+            // The category row exists even when there is no winner to lock.
+            $category = $db->prepare('SELECT name, min_qualifying_score, is_on_the_spot FROM awards WHERE id = ? FOR UPDATE');
+            $category->execute([$locked['award_id']]);
+            $award = $category->fetch();
+            $finalScore = $locked['final_weighted_score'];
+            $minimumScore = $award['min_qualifying_score'] ?? null;
+            if ($minimumScore === null || $finalScore === null) {
+                reject_nomination_change($db, 409, 'This nomination cannot be approved or awarded without an award qualifying standard and a completed evaluation score.');
+            }
+            if ((float)$finalScore < (float)$minimumScore) {
+                reject_nomination_change($db, 409, sprintf(
+                    'This nomination scored %s%%, below the award qualifying standard of %s%%. It cannot be approved or awarded.',
+                    number_format((float)$finalScore, 2),
+                    number_format((float)$minimumScore, 2)
+                ));
+            }
+        }
+
+        if ($awardNow) {
+            if ($locked['status'] !== 'Approved' || $locked['deliberation_decision'] !== 'Approved') {
+                reject_nomination_change($db, 409, 'Only an approved nomination can be conferred an award.');
+            }
+            if (!(bool)$award['is_on_the_spot']) {
+                // Archived nominations retain their Awarded status and count here.
+                $winners = $db->prepare("SELECT nominee_name FROM applications
+                    WHERE award_id = ? AND award_year = ? AND status = 'Awarded'
+                    LIMIT 2");
+                $winners->execute([$locked['award_id'], $locked['award_year']]);
+                $names = $winners->fetchAll(PDO::FETCH_COLUMN);
+                if ($names) {
+                    $message = count($names) === 1
+                        ? sprintf('%s has already been conferred to %s for award year %d.', $award['name'], $names[0], $locked['award_year'])
+                        : sprintf('%s has multiple recorded winners for award year %d. The committee must resolve the existing conferrals.', $award['name'], $locked['award_year']);
+                    reject_nomination_change($db, 409, $message);
+                }
+            }
+        } elseif ($locked['processing_stage'] !== 'Deliberation' || $locked['deliberation_decision'] !== null || $locked['status'] !== 'For Deliberation') {
+            reject_nomination_change($db, 409, 'A committee decision has already been recorded for this nomination.');
+        }
+
         $db->prepare("
             UPDATE applications
             SET status = :status,
@@ -96,10 +115,10 @@ function handle_deliberation(PDO $db, array $actor, array $data, string $appId, 
             ':id' => $appId,
         ]);
 
-        addHistory($db, $appId, $actor, "PRAISE Committee Deliberation: {$decision}", $current['status'], $newStatus, $remarks);
+        addHistory($db, $appId, $actor, "PRAISE Committee Deliberation: {$decision}", $locked['status'], $newStatus, $remarks);
         $db->commit();
     } catch (Throwable $e) {
-        $db->rollBack();
+        if ($db->inTransaction()) $db->rollBack();
         sendInternalError($e, 'applications.php:deliberate', 'Failed to record deliberation.');
     }
 

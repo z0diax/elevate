@@ -60,7 +60,7 @@ export const NominationActionModal: React.FC<NominationActionModalProps> = ({
     document.body.style.overflow = 'hidden';
     closeButtonRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (document.getElementById('document-viewer-modal-dialog')) return;
+      if (document.getElementById('document-viewer-modal-dialog') || document.querySelector('[aria-modal="true"][role="alertdialog"]')) return;
       if (event.key === 'Escape') onCloseRef.current();
       if (event.key === 'Tab' && dialogRef.current) {
         const controls = Array.from(dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]):not([tabindex="-1"]), a[href], summary, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter(control => control.getClientRects().length > 0);

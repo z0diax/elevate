@@ -6,7 +6,7 @@ require_test_database();
 require_once __DIR__ . '/../api/config/database.php';
 
 $mode = $argv[1] ?? '';
-if (!in_array($mode, ['setup', 'cleanup', 'verify-empty', 'verify-cloud-file', 'block-revision-finalization', 'unblock-revision-finalization'], true)) {
+if (!in_array($mode, ['setup', 'cleanup', 'verify-empty', 'verify-cloud-file', 'block-revision-finalization', 'unblock-revision-finalization', 'seed-conferrals', 'hold-conferral-lock', 'count-conferral-waits', 'audit-conferrals'], true)) {
     throw new RuntimeException('Invalid fixture operation.');
 }
 $run = (string)(getenv('TEST_RUN_ID') ?: '');
@@ -14,6 +14,73 @@ if ($mode !== 'verify-empty' && !preg_match('/^[a-f0-9]{16}$/D', $run)) throw ne
 $db = (new Database())->getConnection();
 if (!$db) throw new RuntimeException('The explicitly configured test database does not exist or cannot be reached. Create an empty *_test database first.');
 $tables = $db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+$id = static fn(string $name): string => 'test-' . $run . '-' . $name;
+
+if ($mode === 'seed-conferrals') {
+    $award = $db->prepare('INSERT INTO awards (id, name, code, award_year, min_qualifying_score, is_on_the_spot) VALUES (?, ?, ?, 2026, 85, ?)');
+    foreach (['manual', 'other', 'spot', 'race', 'legacy'] as $name) {
+        $award->execute([$id($name), 'Synthetic ' . $name . ' award', 'CONF' . $run . $name, (int)($name === 'spot')]);
+    }
+    $nomination = $db->prepare("INSERT INTO applications (
+        id, application_number, award_id, award_name, award_year, nominee_name, position_title,
+        office_id, office_name, employment_category, contact_number, email, nominator_id,
+        nominator_name, nominator_position, nominating_office, justification, accomplishments,
+        supporting_narrative, date_of_nomination, status, processing_stage, final_weighted_score,
+        deliberation_decision, award_date, archived_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'Officer', ?, 'Test office', 'Regular', '', '', ?,
+        'Test filer', 'Officer', 'Test office', 'Synthetic', 'Synthetic', 'Synthetic', '2026-01-01',
+        ?, ?, ?, ?, ?, ?)");
+    foreach ([
+        ['higher', 'manual', 2026, 99, 'For Deliberation'],
+        ['lower', 'manual', 2026, 91, 'Approved'],
+        ['next-year', 'manual', 2027, 90, 'Approved'],
+        ['other-nominee', 'other', 2026, 90, 'Approved'],
+        ['low-score', 'other', 2026, 84, 'Approved'],
+        ['spot-one', 'spot', 2026, 90, 'Approved'],
+        ['spot-two', 'spot', 2026, 91, 'Approved'],
+        ['race-one', 'race', 2026, 90, 'Approved'],
+        ['race-two', 'race', 2026, 91, 'Approved'],
+        ['legacy-winner', 'legacy', 2024, 91, 'Awarded'],
+        ['legacy-winner-two', 'legacy', 2024, 92, 'Awarded'],
+        ['legacy-hopeful', 'legacy', 2024, 98, 'Approved'],
+        ['legacy-single', 'legacy', 2025, 96, 'Awarded'],
+        ['legacy-runner-up', 'legacy', 2025, 98, 'Approved'],
+    ] as [$name, $category, $year, $score, $status]) {
+        $nomination->execute([$id($name), $id('ref-' . $name), $id($category), 'Synthetic ' . $category . ' award',
+            $year, 'Synthetic ' . $name, $id('office-one'), $id('filer'), $status,
+            $status === 'Approved' ? 'Final Decision' : ($status === 'Awarded' ? 'Awarded' : 'Deliberation'), $score,
+            $status === 'For Deliberation' ? null : 'Approved', $status === 'Awarded' ? "$year-01-02" : null,
+            $name === 'legacy-winner' ? '2026-01-01' : null]);
+    }
+    $db->prepare("INSERT INTO application_documents (id, application_id, document_name, file_url, status) VALUES (?, ?, 'Synthetic evidence', '', 'Verified')")
+        ->execute([$id('conferral-evidence'), $id('higher')]);
+    exit;
+}
+
+if ($mode === 'audit-conferrals') {
+    echo json_encode($db->query((string)file_get_contents(__DIR__ . '/../scripts/audit_award_conferrals.sql'))->fetchAll());
+    exit;
+}
+
+if ($mode === 'hold-conferral-lock') {
+    $db->beginTransaction();
+    $lock = $db->prepare('SELECT id FROM awards WHERE id = ? FOR UPDATE');
+    $lock->execute([$id('race')]);
+    if (!$lock->fetchColumn()) throw new RuntimeException('Missing conferral race fixture.');
+    echo "ready\n";
+    fgets(STDIN);
+    $db->rollBack();
+    exit;
+}
+
+if ($mode === 'count-conferral-waits') {
+    $queries = $db->query('SHOW FULL PROCESSLIST')->fetchAll();
+    echo count(array_filter($queries, static fn(array $row): bool =>
+        $row['db'] === getenv('TEST_DB_NAME') &&
+        str_starts_with((string)$row['Info'], 'SELECT name, min_qualifying_score, is_on_the_spot FROM awards')
+    ));
+    exit;
+}
 
 if (in_array($mode, ['block-revision-finalization', 'unblock-revision-finalization'], true)) {
     $trigger = 'test_revision_failure_' . $run;
@@ -73,7 +140,6 @@ if ($mode === 'setup') {
     if (getenv('TEST_CLOUD_STORAGE') === '1') {
         $db->exec((string)file_get_contents(__DIR__ . '/../database_migrations/20261117_cloud_storage.sql'));
     }
-    $id = static fn(string $name): string => 'test-' . $run . '-' . $name;
     $password = (string)(getenv('TEST_PASSWORD') ?: '');
     if (strlen($password) < 12) throw new RuntimeException('TEST_PASSWORD must be a random test-only password of at least 12 characters.');
     $hash = password_hash($password, PASSWORD_DEFAULT);

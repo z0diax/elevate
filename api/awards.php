@@ -259,9 +259,28 @@ if ($method === 'PUT') {
     }
     validate_award_payload($data);
 
-    $db->beginTransaction();
+    $spot = array_key_exists('is_on_the_spot', $data) ? (int)requireBool($data['is_on_the_spot'], 'is_on_the_spot') : null;
+    $db->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    $db->exec('BEGIN /*T! PESSIMISTIC */');
 
     try {
+        if ($spot !== null) {
+            $category = $db->prepare('SELECT is_on_the_spot FROM awards WHERE id = ? FOR UPDATE');
+            $category->execute([$data['id']]);
+            $existingSpot = $category->fetchColumn();
+            if ($existingSpot === false) {
+                $db->rollBack();
+                sendResponse(404, [], 'Award not found.');
+            }
+            if ($spot !== (int)$existingSpot) {
+                $conferral = $db->prepare("SELECT 1 FROM applications WHERE award_id = ? AND status = 'Awarded' LIMIT 1");
+                $conferral->execute([$data['id']]);
+                if ($conferral->fetchColumn()) {
+                    $db->rollBack();
+                    sendResponse(409, [], 'The award type is fixed once a conferral has been recorded.');
+                }
+            }
+        }
         $stmt = $db->prepare("
             UPDATE awards SET
                 name = COALESCE(:name, name),
@@ -282,7 +301,7 @@ if ($method === 'PUT') {
             ':remarks' => $data['remarks'] ?? null,
             ':award_year' => isset($data['award_year']) ? (int)$data['award_year'] : null,
             ':min_qualifying_score' => isset($data['min_qualifying_score']) ? (float)$data['min_qualifying_score'] : null,
-            ':is_on_the_spot' => array_key_exists('is_on_the_spot', $data) ? (requireBool($data['is_on_the_spot'], 'is_on_the_spot') ? 1 : 0) : null,
+            ':is_on_the_spot' => $spot,
             ':is_active' => array_key_exists('is_active', $data) ? (requireBool($data['is_active'], 'is_active') ? 1 : 0) : null,
         ]);
 
@@ -298,7 +317,7 @@ if ($method === 'PUT') {
 
         $db->commit();
     } catch (Throwable $e) {
-        $db->rollBack();
+        if ($db->inTransaction()) $db->rollBack();
         sendInternalError($e, 'awards.php:update', 'Failed to update award.');
     }
 

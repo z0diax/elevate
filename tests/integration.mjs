@@ -46,7 +46,7 @@ async function ready(url) {
   throw new Error('PHP test server did not start.');
 }
 let base;
-async function request(path, { method = 'GET', actor, json, form, csrf = 'valid' } = {}) {
+async function request(path, { method = 'GET', actor, json, form, csrf = 'valid', origin = base } = {}) {
   const session = actor ? sessions.get(actor) : undefined;
   const headers = {};
   if (session?.cookie) headers.cookie = session.cookie;
@@ -55,7 +55,7 @@ async function request(path, { method = 'GET', actor, json, form, csrf = 'valid'
   let body;
   if (json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(json); }
   if (form) body = form;
-  const response = await fetch(base + path, { method, headers, body, redirect: 'manual' });
+  const response = await fetch(origin + path, { method, headers, body, redirect: 'manual' });
   const raw = Buffer.from(await response.arrayBuffer());
   const cookie = response.headers.get('set-cookie')?.split(';')[0];
   if (actor && cookie && !cookie.endsWith('=')) sessions.set(actor, { ...session, cookie });
@@ -846,8 +846,12 @@ async function main() {
     assert.ok(!('password_hash' in exported.data.profiles[0]));
     assert.ok(!exported.raw.toString('utf8').includes('"password_hash"'));
     expect(await request(`/api/applications.php?id=${first.id}`, { actor: 'secretary', method: 'DELETE', json: {} }), 403, 'non-admin deletion');
-    expect(await request(`/api/applications.php?id=${first.id}`, { actor: 'admin', method: 'DELETE', json: {} }), 200, 'admin deletion');
-    expect(await request(`/api/documents.php?action=download&id=${firstDoc.id}`, { actor: 'admin' }), 404, 'deleted document');
+    expect(await request(`/api/applications.php?id=${first.id}`, { actor: 'admin', method: 'DELETE', json: {} }), 409, 'conferred nomination keeps its award record');
+    expect(await request(`/api/documents.php?action=download&id=${firstDoc.id}`, { actor: 'admin' }), 200, 'winner document remains available');
+    const removable = await createNomination();
+    const removableDoc = expect(await request('/api/documents.php', { method: 'POST', actor: 'filer', form: makeForm(removable.id, 'removable.pdf', pdf) }), 201, 'upload to removable draft');
+    expect(await request(`/api/applications.php?id=${removable.id}`, { actor: 'admin', method: 'DELETE', json: {} }), 200, 'admin can delete the draft');
+    expect(await request(`/api/documents.php?action=download&id=${removableDoc.id}`, { actor: 'admin' }), 404, 'deleted document');
   });
   await test('below-threshold score blocks approval; above threshold allows it', async () => {
     async function evaluated(score) {
@@ -869,6 +873,122 @@ async function main() {
     expect(await action(below, 'resubmit', 'filer'), 409, 'deliberation rejection cannot use ordinary correction');
     const above = await evaluated(86);
     assert.equal(expect(await action(above, 'deliberation', 'secretary', { decision: 'Approved' }), 200, 'approve above minimum').status, 'Approved');
+  });
+
+  const conferral = (name, actor = 'secretary', origin = base, data = {}) => request(
+    `/api/applications.php?action=deliberation&id=${id(name)}`,
+    { method: 'PUT', actor, origin, json: { decision: 'Approved', award_now: true, ...data } },
+  );
+  const conferralForm = async (name, actor = 'secretary') => expect(await request(
+    `/api/applications.php?action=form&id=${id(name)}`, { actor },
+  ), 200, 'read conferral fixture');
+
+  await test('manual selection may confer the lower-ranked nominee and protects approval, evidence and audit history', async () => {
+    php('tests/integration_db.php', 'seed-conferrals');
+    const unapproved = await conferral('higher');
+    expect(unapproved, 409, 'conferral requires prior approval');
+    expect(await action(id('higher'), 'deliberation', 'secretary', { decision: 'Approved' }), 200, 'approve higher-ranked nominee');
+    const before = await conferralForm('higher');
+    assert.equal(before.application.status, 'Approved');
+    assert.equal(before.application.award_date, null);
+    assert.equal(before.application.final_weighted_score, 99);
+    assert.equal(before.application.documents[0].document_name, 'Synthetic evidence');
+    const lower = (await conferralForm('lower')).application;
+    assert.ok(lower.final_weighted_score < before.application.final_weighted_score);
+    assert.equal(lower.status, 'Approved');
+    for (const actor of ['filer', 'A', 'head']) expect(await conferral('lower', actor), 403, 'existing conferral permissions');
+    expect(await conferral('lower', 'admin', base, { award_year: 2027, is_on_the_spot: true }), 400, 'reject forged nomination fields');
+    expect(await conferral('lower'), 200, 'manually confer to lower-ranked nominee');
+    const winner = await conferralForm('lower');
+    assert.equal(winner.application.status, 'Awarded');
+    assert.equal(winner.history.filter(entry => entry.new_status === 'Awarded' && entry.user_id === id('secretary')).length, 1);
+    const conflict = await conferral('higher', 'admin');
+    expect(conflict, 409, 'direct request for second regular winner');
+    assert.match(conflict.data.message, /Synthetic manual award.*Synthetic lower.*2026/);
+    assert.deepEqual(await conferralForm('higher'), before);
+    expect(await request('/api/awards.php', { method: 'PUT', actor: 'admin', json: { id: id('manual'), is_on_the_spot: true } }), 409, 'category type cannot reopen eligibility');
+    expect(await action(id('lower'), 'archive_nomination', 'admin'), 200, 'archive awarded nomination');
+    expect(await request('/api/auth.php?action=logout', { actor: 'secretary', method: 'POST' }), 200, 'log out');
+    await login('secretary');
+    const list = expect(await request('/api/applications.php', { actor: 'secretary' }), 200, 'load ranking data in new session');
+    assert.equal(list.find(row => row.id === id('lower')).status, 'Awarded');
+    assert.equal(list.find(row => row.id === id('higher')).status, 'Approved');
+    expect(await conferral('higher'), 409, 'archived winner remains a blocker after re-login');
+    assert.deepEqual(await conferralForm('higher'), before);
+  });
+
+  await test('other categories, later years, and multiple on-the-spot recipients remain eligible', async () => {
+    const below = await conferral('low-score');
+    expect(below, 409, 'score is verified even for an existing Approved record');
+    assert.match(below.data.message, /84\.00%.*85\.00%/);
+    for (const name of ['next-year', 'other-nominee', 'spot-one', 'spot-two']) {
+      assert.equal(expect(await conferral(name), 200, name).status, 'Awarded');
+    }
+  });
+
+  await test('historical winners, including archived duplicates, are recognized without rewriting records', async () => {
+    expect(await request('/api/awards.php', { method: 'PUT', actor: 'admin', json: { id: id('legacy'), is_active: false } }), 200, 'an existing category can be retired');
+    const catalogue = expect(await request('/api/awards.php'), 200, 'active award catalogue');
+    assert.ok(catalogue.every(award => award.id !== id('legacy')));
+    const list = expect(await request('/api/applications.php', { actor: 'secretary' }), 200, 'committee can still review inactive-category nominations');
+    assert.equal(list.find(row => row.id === id('legacy-single')).award_is_on_the_spot, false);
+    assert.equal(list.find(row => row.id === id('spot-one')).award_is_on_the_spot, true);
+    const names = ['legacy-winner', 'legacy-winner-two', 'legacy-single', 'legacy-hopeful', 'legacy-runner-up'];
+    const before = await Promise.all(names.map(name => conferralForm(name, 'admin')));
+    const single = await conferral('legacy-runner-up');
+    expect(single, 409, 'historical single winner');
+    assert.match(single.data.message, /Synthetic legacy-single.*2025/);
+    const duplicates = await conferral('legacy-hopeful');
+    expect(duplicates, 409, 'historical duplicate winners');
+    assert.match(duplicates.data.message, /multiple recorded winners.*2024/);
+    const report = JSON.parse(php('tests/integration_db.php', 'audit-conferrals'));
+    assert.deepEqual(report.map(row => row.application_number), [id('ref-legacy-winner'), id('ref-legacy-winner-two')]);
+    assert.ok(report[0].archived_at);
+    assert.deepEqual(await Promise.all(names.map(name => conferralForm(name, 'admin'))), before);
+  });
+
+  await test('two sessions waiting on the same category can commit exactly one conferral', async () => {
+    const port = await freePort();
+    const secondBase = `http://127.0.0.1:${port}`;
+    const second = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', root], { cwd: root, env, stdio: 'ignore', windowsHide: true });
+    let blocker;
+    let requests = [];
+    try {
+      await ready(secondBase);
+      blocker = spawn('php', ['tests/integration_db.php', 'hold-conferral-lock'], { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
+      await new Promise((ok, fail) => {
+        blocker.once('error', fail);
+        blocker.once('exit', code => fail(Error(`Category lock helper exited with ${code}`)));
+        blocker.stdout.once('data', data => data.toString().trim() === 'ready' ? ok() : fail(Error('Unexpected lock helper output')));
+      });
+      requests = [conferral('race-one', 'admin'), conferral('race-two', 'secretary', secondBase)];
+      let waiters = 0;
+      for (let attempt = 0; attempt < 40 && waiters < 2; attempt++) {
+        await new Promise(ok => setTimeout(ok, 100));
+        waiters = Number(php('tests/integration_db.php', 'count-conferral-waits'));
+      }
+      assert.equal(waiters, 2, 'both HTTP workers are waiting on the same category row');
+      blocker.stdin.end('\n');
+      const results = await Promise.all(requests);
+      assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+      const records = await Promise.all(['race-one', 'race-two'].map(name => conferralForm(name, 'admin')));
+      const winnerIndex = records.findIndex(record => record.application.status === 'Awarded');
+      assert.equal(winnerIndex, results.findIndex(result => result.status === 200));
+      const [winner, loser] = [records[winnerIndex], records[1 - winnerIndex]];
+      assert.match(results[1 - winnerIndex].data.message, new RegExp(winner.application.nominee_name));
+      assert.equal(winner.history.filter(entry => entry.new_status === 'Awarded' && entry.user_id === id(winnerIndex === 0 ? 'admin' : 'secretary')).length, 1);
+      assert.equal(loser.application.status, 'Approved');
+      assert.equal(loser.application.award_date, null);
+      assert.deepEqual(loser.history, []);
+    } finally {
+      if (blocker && !blocker.stdin.writableEnded) blocker.stdin.end('\n');
+      await Promise.allSettled(requests);
+      if (second.exitCode === null && second.signalCode === null) {
+        const stopped = new Promise(ok => second.once('exit', ok));
+        second.kill();
+        await stopped;
+      }
+    }
   });
 
   await test('revisions route by endorsement dependency and supersede historical evaluation scores', async () => {

@@ -157,10 +157,18 @@ function listApplications(PDO $db, array $actor): array {
         $stmt = $db->prepare('SELECT id FROM applications WHERE nominator_id = :id OR nominee_id = :nominee_id ORDER BY created_at DESC');
         $stmt->execute([':id' => $actor['id'], ':nominee_id' => $actor['id']]);
     }
+    $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+    // Committee lists include historical nominations whose categories are inactive.
+    $awardTypes = in_array($role, ['ADMINISTRATOR', 'SECRETARIAT'], true)
+        ? $db->query('SELECT id, is_on_the_spot FROM awards')->fetchAll(PDO::FETCH_KEY_PAIR)
+        : [];
     $results = [];
-    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $id) {
+    foreach ($ids as $id) {
         $application = getFullApplication($db, (string)$id);
         if ($application && canViewApplication($application, $actor)) {
+            if (isset($awardTypes[$application['award_id']])) {
+                $application['award_is_on_the_spot'] = (bool)$awardTypes[$application['award_id']];
+            }
             $results[] = application_for_actor($application, $actor);
         }
     }

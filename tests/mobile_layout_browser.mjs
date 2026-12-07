@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, existsSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
@@ -63,15 +63,114 @@ try {
     for (let count = 0; count < 60 && !await evaluate('!!document.querySelector("#root button")'); count++) await delay(100);
     await delay(150);
   };
-  const fits = async label => {
+  const fits = async (label, scrollingControls = '') => {
     assert.equal(await evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1'), true, label + ' page overflow');
-    const overflow = await evaluate(`Array.from(document.querySelectorAll('button, input:not([type=checkbox]), select, [data-mobile-list] article')).filter(el => el.getClientRects().length && !el.closest('[inert]')).filter(el => { const r = el.getBoundingClientRect(); return r.left < -1 || r.right > innerWidth + 1; }).map(el => el.textContent?.trim().slice(0, 60) || el.tagName)`);
+    const overflow = await evaluate(`Array.from(document.querySelectorAll('button, input:not([type=checkbox]), select, [data-mobile-list] article')).filter(el => el.getClientRects().length && !el.closest(${JSON.stringify(['[inert]', scrollingControls].filter(Boolean).join(', '))})).filter(el => { const r = el.getBoundingClientRect(); return r.left < -1 || r.right > innerWidth + 1; }).map(el => el.textContent?.trim().slice(0, 60) || el.tagName)`);
     assert.deepEqual(overflow, [], label + ' clipped controls');
   };
   const clickText = async text => {
     await evaluate(`Array.from(document.querySelectorAll('button')).find(el => el.getClientRects().length && el.textContent.trim() === ${JSON.stringify(text)}).click()`);
     await delay(100);
   };
+  const conferralScreenshots = process.env.CONFERRAL_SCREENSHOT_DIR || temporary;
+  mkdirSync(conferralScreenshots, { recursive: true });
+  const captureConferral = async name => {
+    const screenshot = await command('Page.captureScreenshot');
+    writeFileSync(join(conferralScreenshots, name), Buffer.from(screenshot.data, 'base64'));
+  };
+  const rowButton = (name, label, property = 'click()') => evaluate(`(() => {
+    const rows = [...document.querySelectorAll('#deliberation-dashboard-container tr, [data-nomination-cards] article')];
+    const row = rows.find(el => el.getClientRects().length && el.textContent.includes(${JSON.stringify(name)}));
+    const button = [...row.querySelectorAll('button')].find(el => el.textContent.trim() === ${JSON.stringify(label)});
+    return button.${property};
+  })()`);
+  const selectCategory = async label => {
+    await evaluate(`(() => {
+      const button = [...document.querySelectorAll('[aria-label="Award category filters"] button')].find(el => el.textContent.trim() === ${JSON.stringify(label)});
+      button.click();
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    })()`);
+    await delay(100);
+  };
+  const deliberationScrollers = '[aria-label="Award category filters"], [aria-label="Nomination sections"]';
+  await command('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: temporary });
+  for (const width of [1440, 820, 390]) {
+    await navigate('deliberation', width, width === 390 ? 1060 : 950);
+    if (width === 1440) {
+      assert.equal(await rowButton('Drew Ramos', 'Confer Award', 'disabled'), true);
+      assert.match(await evaluate(`document.querySelector('table').textContent`), /already been conferred to Jamie Bautista/);
+    }
+    await selectCategory('Best Frontliner Conferred in 2026');
+    await fits(`ranked nominees at ${width}px`, deliberationScrollers);
+    const note = 'This award has already been conferred to Alex Rivera for award year 2026.';
+    assert.equal(await rowButton('Jordan Reyes', 'Confer Award', 'disabled'), true);
+    assert.equal(await evaluate(`[...document.querySelectorAll('p')].some(p => p.getClientRects().length && p.textContent.trim() === ${JSON.stringify(note)})`), true);
+    assert.equal(await evaluate(`[...document.querySelectorAll('span')].some(span => span.getClientRects().length && span.textContent.trim() === 'Official winner')`), true);
+    await captureConferral(`ranking-${width}.png`);
+    await rowButton('Jordan Reyes', 'View Details');
+    await delay(100);
+    await fits(`locked nominee details at ${width}px`, deliberationScrollers);
+    assert.equal(await evaluate(`document.querySelector('[role=dialog] footer button').disabled`), true);
+    assert.match(await evaluate(`document.querySelector('[role=dialog] footer').textContent`), /already been conferred to Alex Rivera/);
+    await captureConferral(`disabled-details-${width}.png`);
+    if (width === 390) {
+      await evaluate(`document.querySelector('[role=tab][aria-selected=true]').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))`);
+      assert.equal(await evaluate('document.activeElement.textContent.trim()'), 'History');
+      assert.ok(await evaluate('document.activeElement.getBoundingClientRect().right <= innerWidth'));
+    }
+    await click('button[aria-label="Close nomination"]');
+
+    if (width === 1440) {
+      await rowButton('Alex Rivera', 'Certificate');
+      const file = join(temporary, 'PRAISE-2026-0101_Certificate_of_Recognition.pdf');
+      for (let attempt = 0; attempt < 40 && !existsSync(file); attempt++) await delay(100);
+      assert.equal(readFileSync(file).subarray(0, 5).toString(), '%PDF-', 'archived winner still has a downloadable certificate');
+    }
+    await selectCategory('Outstanding Public Service Award');
+    await rowButton('Casey Flores', 'View Details');
+    await delay(100);
+    await evaluate(`(() => { const trigger = document.querySelector('[role=dialog] footer button'); trigger.focus(); trigger.click(); })()`);
+    await delay(100);
+    await fits(`confirmation at ${width}px`);
+    const confirmation = await evaluate(`document.querySelector('[role=alertdialog]').textContent`);
+    for (const text of ['Outstanding Public Service Award', 'Casey Flores', '2026', 'PRAISE-2026-0104', '91.35%', 'no other nominee']) {
+      assert.ok(confirmation.includes(text), `confirmation includes ${text}`);
+    }
+    await captureConferral(`confirmation-${width}.png`);
+    assert.equal(await evaluate('document.activeElement.textContent.trim()'), 'Cancel');
+    await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))`);
+    assert.equal(await evaluate('document.activeElement.textContent.trim()'), 'Confirm & Confer Award');
+    await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await delay(100);
+    assert.equal(await evaluate(`!!document.querySelector('[role=dialog]') && !document.querySelector('[role=alertdialog]')`), true);
+    assert.equal(await evaluate(`document.activeElement === document.querySelector('[role=dialog] footer button')`), true);
+    assert.equal(await evaluate('window.conferralRequested'), undefined);
+    await click('[role="dialog"] footer button');
+    await clickText('Cancel');
+    assert.equal(await evaluate('window.conferralRequested'), undefined);
+    await click('button[aria-label="Close nomination"]');
+
+    await rowButton('Casey Flores', 'Confer Award');
+    await delay(100);
+    await evaluate(`(() => { const confirm = document.querySelector('[role=alertdialog] button:last-child'); confirm.click(); confirm.click(); })()`);
+    await delay(100);
+    assert.equal(await evaluate('window.conferralRequested'), '0104');
+    assert.equal(await evaluate('window.conferralRequests'), 1);
+    assert.equal(await evaluate(`[...document.querySelectorAll('[role=alertdialog] button')].every(button => button.disabled)`), true);
+    await evaluate('window.completeConferral()');
+    await delay(100);
+    assert.equal(await rowButton('Morgan Santos', 'Confer Award', 'disabled'), true);
+    assert.equal(await evaluate(`!!document.querySelector('[role=alertdialog]')`), false);
+
+    await selectCategory('On-the-Spot Award');
+    assert.equal(await rowButton('Sam Cruz', 'Confer Award', 'disabled'), false);
+    await rowButton('Sam Cruz', 'Confer Award');
+    await delay(100);
+    assert.doesNotMatch(await evaluate(`document.querySelector('[role=alertdialog]').textContent`), /no other nominee/);
+    await clickText('Cancel');
+    console.log(`PASS: award conferral at ${width}px`);
+  }
+  console.log(`Award conferral screenshots: ${conferralScreenshots}`);
   for (const width of [320, 360, 375, 390, 393, 414, 430, 480, 640, 768, 820, 1024, 1280, 1440, 1920, 2560]) {
     const interactive = [320, 390, 768, 1280].includes(width);
     for (const view of ['login', 'signup', 'password', 'overview', 'awards', 'offices', 'users', 'reports', 'audit', 'catalog', 'certificate']) {
@@ -135,7 +234,7 @@ try {
         await clickText('Change role');
         await fits('role dialog');
         await set('input[type=search]', 'OFF1');
-        assert.equal(await evaluate('document.querySelectorAll("fieldset input[type=checkbox]").length'), 3, 'office code filter works');
+        assert.equal(await evaluate('document.querySelector("input[type=search]").closest("fieldset").querySelectorAll("input[type=checkbox]").length'), 3, 'office code filter works');
         await clickText('Cancel');
         await clickText('Create User');
         await fits('create user dialog');

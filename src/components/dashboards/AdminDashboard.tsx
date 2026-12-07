@@ -124,6 +124,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [trackingDocId, setTrackingDocId] = useState<string | null>(null);
   const [isAwardModalOpen, setIsAwardModalOpen] = useState(false);
   const [editingAward, setEditingAward] = useState<Award | null>(null);
+  const awardTypeLocked = editingAward !== null && applications.some(application =>
+    application.award_id === editingAward.id && application.status === 'Awarded'
+  );
   const [routingAward, setRoutingAward] = useState<Award | null>(null);
   const [routingExisting, setRoutingExisting] = useState<AwardEvaluationRoute | null>(null);
   const [routingCount, setRoutingCount] = useState(1);
@@ -1031,7 +1034,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {currentUser.role === 'ADMINISTRATOR' && !app.archived_at && <ManageNominationRevision application={app} onRefresh={onRefreshData} />}
                             <DownloadNominationButton applicationId={app.id} userRole={currentUser.role} appearance="icon" />
                             {currentUser.role === 'ADMINISTRATOR' && <NominationArchiveButton application={app} busy={isSaving} onToggle={handleToggleNominationArchive} />}
-                            {!app.archived_at && <button
+                            {!app.archived_at && app.status !== 'Awarded' && <button
                               onClick={() => handleDeleteNomination(app)}
                               disabled={isSaving || Boolean(app.revision_request)}
                               title={`Delete nomination ${app.application_number}`}
@@ -1514,17 +1517,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div>
                 <span className="block font-bold text-red-900 dark:text-red-200">On-the-Spot Award</span>
                 <span className="mt-1 block leading-relaxed text-red-700 dark:text-red-300">
-                  Enable this for special recognition of employees or groups demonstrating honesty, bravery, or courage while performing their work.
+                  {awardTypeLocked
+                    ? 'The award type is fixed because a conferral has already been recorded.'
+                    : 'Enable this for special recognition of employees or groups demonstrating honesty, bravery, or courage while performing their work.'}
                 </span>
               </div>
               <span className="relative mt-0.5 inline-flex shrink-0 items-center">
                 <input
                   type="checkbox"
                   checked={awardIsOnTheSpot}
+                  disabled={awardTypeLocked}
                   onChange={event => setAwardIsOnTheSpot(event.target.checked)}
                   className="peer sr-only"
                 />
-                <span className="h-6 w-11 rounded-full bg-slate-300 transition-colors peer-checked:bg-red-700 peer-focus-visible:ring-2 peer-focus-visible:ring-red-500 peer-focus-visible:ring-offset-2 dark:bg-slate-700" />
+                <span className="h-6 w-11 rounded-full bg-slate-300 transition-colors peer-checked:bg-red-700 peer-disabled:opacity-60 peer-focus-visible:ring-2 peer-focus-visible:ring-red-500 peer-focus-visible:ring-offset-2 dark:bg-slate-700" />
                 <span className="absolute left-1 h-4 w-4 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-5" />
               </span>
             </label>

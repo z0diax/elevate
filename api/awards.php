@@ -7,6 +7,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/config/cors.php';
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/config/session_auth.php';
+require_once __DIR__ . '/services/ApplicationHistory.php';
 
 $database = new Database();
 $db = $database->getConnection();
@@ -273,8 +274,10 @@ if ($method === 'PUT') {
                 sendResponse(404, [], 'Award not found.');
             }
             if ($spot !== (int)$existingSpot) {
-                $conferral = $db->prepare("SELECT 1 FROM applications WHERE award_id = ? AND status = 'Awarded' LIMIT 1");
-                $conferral->execute([$data['id']]);
+                $conferral = $db->prepare("SELECT 1 FROM applications a WHERE a.award_id = ? AND
+                    (a.status = 'Awarded' OR EXISTS (SELECT 1 FROM application_history h WHERE h.application_id = a.id AND h.action = ?))
+                    LIMIT 1");
+                $conferral->execute([$data['id'], AWARD_REVOCATION_ACTION]);
                 if ($conferral->fetchColumn()) {
                     $db->rollBack();
                     sendResponse(409, [], 'The award type is fixed once a conferral has been recorded.');

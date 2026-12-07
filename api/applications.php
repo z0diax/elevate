@@ -35,6 +35,18 @@ if ($method === 'GET') {
 
     if (($_GET['action'] ?? '') === 'navigation_counts') sendResponse(200, navigation_counts($db, $actor));
 
+    if (($_GET['action'] ?? '') === 'certificate') {
+        if (!in_array($actor['role'], ['ADMINISTRATOR', 'SECRETARIAT'], true)) sendResponse(403, [], 'Not authorized to generate award certificates.');
+        $appId = requireId($_GET['id'] ?? null, 'application ID');
+        $version = requireIntRange($_GET['conferral_version'] ?? null, 'conferral version', 0, PHP_INT_MAX);
+        $current = getFullApplication($db, $appId);
+        if (!$current) sendResponse(404, [], 'Application not found.');
+        if ($current['status'] !== 'Awarded' || $current['award_conferral_version'] !== $version) {
+            sendResponse(409, [], 'This conferral is no longer current. Refresh the nomination before generating a certificate.');
+        }
+        sendResponse(200, [], 'Certificate generation is available for this conferral.');
+    }
+
     if (isset($_GET['id'])) {
         // Read the official form, workflow and signature against one committed snapshot.
         $db->beginTransaction();
@@ -130,6 +142,7 @@ if ($method === 'PUT') {
         'reassign_evaluator' => ['old_evaluator_id', 'new_evaluator_id'],
         'return_for_revision' => ['remarks'],
         'deliberation' => ['decision', 'remarks', 'award_now'],
+        'revoke_award_conferral' => ['reason', 'conferral_version'],
         'begin_deliberation' => [],
         'archive_nomination' => [],
         'restore_nomination' => [],
@@ -154,6 +167,10 @@ if ($method === 'PUT') {
 
     if ($action === 'archive_nomination' || $action === 'restore_nomination') {
         handle_nomination_archive($db, $actor, $appId, $action === 'archive_nomination');
+    }
+
+    if ($action === 'revoke_award_conferral') {
+        handle_revoke_award_conferral($db, $actor, $data, $appId);
     }
 
     if (str_contains($action, 'nomination_revision') || $action === 'remove_revision_attachment') {

@@ -4,10 +4,17 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit(); }
 require_once __DIR__ . '/../api/config/database.php';
 $mode = $argv[1] ?? '';
-if (!in_array($mode, ['inspect', 'create-app-database', 'initialize-empty', 'import-local', 'add-cloud-storage', 'add-login-throttle'], true)) throw new RuntimeException('Invalid cloud maintenance operation.');
+if (!in_array($mode, ['inspect', 'create-app-database', 'initialize-empty', 'import-local', 'add-cloud-storage', 'add-login-throttle', 'preview-frontliner-correction'], true)) throw new RuntimeException('Invalid cloud maintenance operation.');
+if ($mode === 'preview-frontliner-correction' && getenv('ELEVATE_FRONTLINER_CAPTURE') !== '1') {
+    throw new RuntimeException('Capture the private backup with scripts/backup_frontliner_correction.ps1.');
+}
 $db = (new Database())->getConnection();
 if (!$db) throw new RuntimeException('Cannot connect to the configured database.');
 $root = dirname(__DIR__);
+if ($mode === 'preview-frontliner-correction') {
+    require __DIR__ . '/preview_frontliner_correction.php';
+    exit();
+}
 if ($mode === 'add-login-throttle') {
     $db->exec((string)file_get_contents($root . '/database_migrations/20260929_login_throttle.sql'));
     echo "Login throttle storage is available. Existing application records were not changed.\n";

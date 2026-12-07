@@ -432,8 +432,10 @@ function handle_delete_application(PDO $db, string $appId): void {
     $db->beginTransaction();
     try {
         $locked = lock_nomination($db, $appId);
-        if ($locked['status'] === 'Awarded') {
-            reject_nomination_change($db, 409, 'Conferred nominations can be archived to preserve the award record.');
+        $revocation = $db->prepare('SELECT 1 FROM application_history WHERE application_id = ? AND action = ? LIMIT 1');
+        $revocation->execute([$appId, AWARD_REVOCATION_ACTION]);
+        if ($locked['status'] === 'Awarded' || $revocation->fetchColumn()) {
+            reject_nomination_change($db, 409, 'Nominations with conferral history can be archived to preserve the award record.');
         }
         if ($locked['archived_at'] !== null) {
             reject_nomination_change($db, 409, 'Restore this nomination before trying to delete it.');

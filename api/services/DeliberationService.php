@@ -44,7 +44,7 @@ function handle_deliberation(PDO $db, array $actor, array $data, string $appId, 
 
     $newStatus = $awardNow ? 'Awarded' : $decision;
     $stage = $awardNow ? 'Awarded' : 'Final Decision';
-    $requiredAction = $awardNow ? 'Award conferred and incentive released.' : "Committee decision: {$decision}";
+    $requiredAction = $awardNow ? 'Award conferred.' : "Committee decision: {$decision}";
 
     // Read committed gives the winner query a fresh snapshot after waiting for
     // the category lock. TiDB honors the pessimistic hint.
@@ -95,25 +95,14 @@ function handle_deliberation(PDO $db, array $actor, array $data, string $appId, 
             reject_nomination_change($db, 409, 'A committee decision has already been recorded for this nomination.');
         }
 
-        $db->prepare("
-            UPDATE applications
-            SET status = :status,
-                processing_stage = :stage,
-                deliberation_decision = :decision,
-                deliberation_remarks = :remarks,
-                deliberation_date = CURRENT_DATE,
-                award_date = :award_date,
-                required_action = :required_action
-            WHERE id = :id
-        ")->execute([
-            ':status' => $newStatus,
-            ':stage' => $stage,
-            ':decision' => $decision,
-            ':remarks' => $remarks !== '' ? $remarks : null,
-            ':award_date' => $awardNow ? date('Y-m-d') : null,
-            ':required_action' => $requiredAction,
-            ':id' => $appId,
-        ]);
+        if ($awardNow) {
+            $db->prepare("UPDATE applications SET status = 'Awarded', processing_stage = 'Awarded',
+                award_date = CURRENT_DATE, required_action = ? WHERE id = ?")->execute([$requiredAction, $appId]);
+        } else {
+            $db->prepare("UPDATE applications SET status = ?, processing_stage = ?, deliberation_decision = ?,
+                deliberation_remarks = ?, deliberation_date = CURRENT_DATE, award_date = NULL, required_action = ?
+                WHERE id = ?")->execute([$newStatus, $stage, $decision, $remarks !== '' ? $remarks : null, $requiredAction, $appId]);
+        }
 
         addHistory($db, $appId, $actor, "PRAISE Committee Deliberation: {$decision}", $locked['status'], $newStatus, $remarks);
         $db->commit();
@@ -123,4 +112,57 @@ function handle_deliberation(PDO $db, array $actor, array $data, string $appId, 
     }
 
     sendResponse(200, application_for_actor(getFullApplication($db, $appId), $actor), 'Deliberation decision recorded.');
+}
+
+function handle_revoke_award_conferral(PDO $db, array $actor, array $data, string $appId): void {
+    if ($actor['role'] !== 'ADMINISTRATOR') sendResponse(403, [], 'Only an Administrator can revoke an award conferral.');
+    $reason = trim(requireText($data['reason'] ?? null, 'revocation reason', 500, true));
+    if (!preg_match('/[^\s\p{C}]/u', $reason)) sendResponse(400, [], 'A revocation reason is required.');
+    $expectedVersion = requireIntRange($data['conferral_version'] ?? null, 'conferral version', 0, PHP_INT_MAX);
+
+    // Use the same lock order and isolation level as conferral.
+    $db->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    $db->exec('BEGIN /*T! PESSIMISTIC */');
+    try {
+        $locked = lock_nomination($db, $appId);
+        guard_nomination_processing($db, $locked);
+        if ($locked['status'] !== 'Awarded' || $locked['processing_stage'] !== 'Awarded' || $locked['deliberation_decision'] !== 'Approved') {
+            reject_nomination_change($db, 409, 'Only a current award conferral with a recorded committee approval can be revoked.');
+        }
+        $category = $db->prepare('SELECT id FROM awards WHERE id = ? FOR UPDATE');
+        $category->execute([$locked['award_id']]);
+        if ($category->fetchColumn() === false) reject_nomination_change($db, 409, 'The award category could not be found.');
+
+        // Each conferral creates an immutable audit entry, even if it occurs on the same day.
+        $version = $db->prepare('SELECT COUNT(*) FROM application_history WHERE application_id = ? AND ' . AWARD_CONFERRAL_HISTORY);
+        $version->execute([$appId]);
+        if ((int)$version->fetchColumn() !== $expectedVersion) {
+            reject_nomination_change($db, 409, 'This conferral has changed. Refresh the nomination before revoking it.');
+        }
+
+        // Older conferrals overwrote the approval remarks and date. Recover the recorded resolution.
+        $approval = $db->prepare("SELECT remarks, DATE(created_at) AS approval_date FROM application_history
+            WHERE application_id = ? AND action = 'PRAISE Committee Deliberation: Approved'
+            AND previous_status = 'For Deliberation' AND new_status = 'Approved'
+            ORDER BY created_at DESC, id DESC LIMIT 1");
+        $approval->execute([$appId]);
+        $original = $approval->fetch();
+        $remarks = $original ? ($original['remarks'] === '' ? null : $original['remarks']) : $locked['deliberation_remarks'];
+        $approvalDate = $original ? $original['approval_date'] : $locked['deliberation_date'];
+        $db->prepare("UPDATE applications SET status = 'Approved', processing_stage = 'Final Decision',
+            award_date = NULL, required_action = 'Committee decision: Approved',
+            deliberation_date = ?, deliberation_remarks = ? WHERE id = ?")
+            ->execute([$approvalDate, $remarks, $appId]);
+
+        $auditRemarks = "Reason: $reason\nPrior award date: " . ($locked['award_date'] ?? 'Unavailable')
+            . "\nAdministrative reconciliation required for any certificate already issued or incentive already released.";
+        if (!$original) $auditRemarks .= "\nThe earlier approval audit entry is unavailable. The stored deliberation remarks and date were retained.";
+        addHistory($db, $appId, $actor, AWARD_REVOCATION_ACTION, 'Awarded', 'Approved', $auditRemarks);
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        sendInternalError($e, 'applications.php:revoke_award_conferral', 'Failed to revoke the award conferral.');
+    }
+
+    sendResponse(200, application_for_actor(getFullApplication($db, $appId), $actor), 'Award conferral revoked.');
 }

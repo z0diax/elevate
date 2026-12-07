@@ -1,9 +1,12 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/ApplicationPrivacy.php';
+require_once __DIR__ . '/ApplicationHistory.php';
 require_once __DIR__ . '/NominationRevisionPolicy.php';
 
 function getFullApplication(PDO $db, string $appId): ?array {
+    $conferral = AWARD_CONFERRAL_HISTORY;
+    $revocation = AWARD_REVOCATION_ACTION;
     $stmt = $db->prepare("SELECT id, application_number, award_id, award_name, award_year,
         nominee_id, nominee_name, employee_id, position_title, office_id, office_name,
         division_section, employment_category, contact_number, email, barangay,
@@ -11,7 +14,12 @@ function getFullApplication(PDO $db, string $appId): ?array {
         nominating_office, nominating_office_id, nomination_origin, submission_account_name, submission_account_role, justification, accomplishments, supporting_narrative,
         date_of_nomination, status, processing_stage, required_action, remarks,
         final_weighted_score, deliberation_remarks, deliberation_decision,
-        deliberation_date, award_date, archived_at, created_at, updated_at
+        deliberation_date, award_date, archived_at, created_at, updated_at,
+        CASE WHEN status = 'Awarded' THEN
+            (SELECT COUNT(*) FROM application_history WHERE application_id = applications.id AND $conferral)
+        END AS award_conferral_version,
+        EXISTS (SELECT 1 FROM application_history WHERE application_id = applications.id AND action = '$revocation')
+            AS has_revoked_award
         FROM applications WHERE id = :id");
     $stmt->execute([':id' => $appId]);
     $app = $stmt->fetch();
@@ -21,6 +29,8 @@ function getFullApplication(PDO $db, string $appId): ?array {
     }
 
     $app['award_year'] = (int)$app['award_year'];
+    if ($app['award_conferral_version'] !== null) $app['award_conferral_version'] = (int)$app['award_conferral_version'];
+    $app['has_revoked_award'] = (bool)$app['has_revoked_award'];
     $app['final_weighted_score'] = $app['final_weighted_score'] !== null ? (float)$app['final_weighted_score'] : null;
     $assignmentStmt = $db->prepare("SELECT aea.*, p.full_name AS evaluator_name FROM application_evaluator_assignments aea JOIN profiles p ON p.id = aea.evaluator_id WHERE aea.application_id = :id ORDER BY aea.sequence_no, aea.assigned_at");
     $assignmentStmt->execute([':id' => $appId]);

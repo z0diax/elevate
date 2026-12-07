@@ -9,6 +9,8 @@ interface ConfirmationModalProps {
   tone?: 'neutral' | 'award';
   children?: React.ReactNode;
   isConfirming?: boolean;
+  confirmDisabled?: boolean;
+  confirmingLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -21,11 +23,12 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
   tone,
   children,
   isConfirming = false,
+  confirmDisabled = false,
+  confirmingLabel,
   onConfirm,
   onCancel,
 }) => {
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  const confirmButtonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const callbacks = useRef({ onCancel, isConfirming });
   callbacks.current = { onCancel, isConfirming };
@@ -43,12 +46,15 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
       }
       if (event.key === 'Tab') {
         event.preventDefault();
-        if (callbacks.current.isConfirming) {
+        const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]'
+        ) ?? []).filter(control => control.tabIndex >= 0 && control.getClientRects().length > 0);
+        if (callbacks.current.isConfirming || !controls.length) {
           dialogRef.current?.focus();
-        } else if (document.activeElement === cancelButtonRef.current) {
-          confirmButtonRef.current?.focus();
         } else {
-          cancelButtonRef.current?.focus();
+          const index = controls.findIndex(control => control === document.activeElement);
+          const next = event.shiftKey ? (index <= 0 ? controls.length - 1 : index - 1) : (index + 1) % controls.length;
+          controls[next].focus();
         }
       }
     };
@@ -111,13 +117,12 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
             Cancel
           </button>
           <button
-            ref={confirmButtonRef}
             type="button"
             onClick={onConfirm}
-            disabled={isConfirming}
+            disabled={isConfirming || confirmDisabled}
             className={`px-4 py-2 text-white text-xs font-bold rounded-lg shadow-xs transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-70 ${neutral ? 'bg-blue-700 hover:bg-blue-800' : 'bg-red-600 hover:bg-red-700'}`}
           >
-            {isConfirming ? (tone === 'award' ? 'Conferring…' : neutral ? 'Saving...' : 'Deleting...') : confirmLabel}
+            {isConfirming ? (confirmingLabel ?? (tone === 'award' ? 'Conferring…' : neutral ? 'Saving...' : 'Deleting...')) : confirmLabel}
           </button>
         </div>
       </section>

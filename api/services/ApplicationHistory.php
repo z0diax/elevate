@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+const AWARD_CONFERRAL_HISTORY = "previous_status = 'Approved' AND new_status = 'Awarded'";
+const AWARD_REVOCATION_ACTION = 'Award Conferral Revoked';
+
 function addHistory(PDO $db, string $appId, array $user, string $action, ?string $previousStatus, string $newStatus, string $remarks = ''): void {
     $stmt = $db->prepare("
         INSERT INTO application_history (id, application_id, user_id, user_name, user_role, action, previous_status, new_status, remarks)

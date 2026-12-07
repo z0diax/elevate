@@ -47,7 +47,7 @@ export function AdminMobileApplications({ applications, role, isSaving, onTrack,
           {role === 'ADMINISTRATOR' && !application.archived_at && onRefresh && <ManageNominationRevision application={application} onRefresh={onRefresh} />}
           <DownloadNominationButton applicationId={application.id} userRole={role} appearance="list" />
           {role === 'ADMINISTRATOR' && <NominationArchiveButton application={application} busy={isSaving} onToggle={onToggleArchive} />}
-          {!application.archived_at && application.status !== 'Awarded' && <button type="button" className={deleteClass} disabled={isSaving || Boolean(application.revision_request)} onClick={() => onDelete(application)}>Delete nomination</button>}
+          {!application.archived_at && application.status !== 'Awarded' && !application.has_revoked_award && <button type="button" className={deleteClass} disabled={isSaving || Boolean(application.revision_request)} onClick={() => onDelete(application)}>Delete nomination</button>}
         </div>
       </article>;
     })}

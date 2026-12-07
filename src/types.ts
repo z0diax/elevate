@@ -179,6 +179,8 @@ export interface Application {
   award_name?: string;
   award_year: number;
   award_is_on_the_spot?: boolean;
+  award_conferral_version?: number;
+  has_revoked_award?: boolean;
   
   // Nominee Info
   nominee_id?: string;

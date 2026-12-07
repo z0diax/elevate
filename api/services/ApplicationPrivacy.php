@@ -7,6 +7,9 @@ function application_for_actor(array $application, array $actor): array {
     $isFiler = ($application['nominator_id'] ?? null) === ($actor['id'] ?? null);
     if (!$isFiler && ($actor['role'] ?? '') !== 'ADMINISTRATOR') unset($application['revision_request']);
     if (($actor['role'] ?? '') !== 'ADMINISTRATOR') unset($application['can_require_revision'], $application['has_archived_attachments'], $application['archived_at']);
+    if (!in_array($actor['role'] ?? '', ['ADMINISTRATOR', 'SECRETARIAT'], true)) {
+        unset($application['award_conferral_version'], $application['has_revoked_award']);
+    }
     if (!$isFiler) unset($application['can_correct']);
     if (($actor['role'] ?? '') !== 'NOMINEE') {
         return redact_nominator_for_evaluator($application, $actor);

@@ -288,6 +288,13 @@ export const applicationsApi = {
     return this.recordDeliberation(appId, 'Approved', remarks || 'Award conferred by the PRAISE Committee.', true);
   },
 
+  async revokeAwardConferral(appId: string, conferralVersion: number, reason: string): Promise<Application> {
+    return normalizeApplication(await apiRequest(`applications.php?action=revoke_award_conferral&id=${encodeURIComponent(appId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ reason, conferral_version: conferralVersion }),
+    }));
+  },
+
   async returnApplicationForRevision(appId: string, remarks: string): Promise<Application> {
     const application = normalizeApplication(await apiRequest<any>(`applications.php?action=return_for_revision&id=${encodeURIComponent(appId)}`, {
       method: 'PUT',

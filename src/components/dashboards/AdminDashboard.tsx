@@ -125,7 +125,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [isAwardModalOpen, setIsAwardModalOpen] = useState(false);
   const [editingAward, setEditingAward] = useState<Award | null>(null);
   const awardTypeLocked = editingAward !== null && applications.some(application =>
-    application.award_id === editingAward.id && application.status === 'Awarded'
+    application.award_id === editingAward.id && (application.status === 'Awarded' || application.has_revoked_award)
   );
   const [routingAward, setRoutingAward] = useState<Award | null>(null);
   const [routingExisting, setRoutingExisting] = useState<AwardEvaluationRoute | null>(null);
@@ -1034,7 +1034,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {currentUser.role === 'ADMINISTRATOR' && !app.archived_at && <ManageNominationRevision application={app} onRefresh={onRefreshData} />}
                             <DownloadNominationButton applicationId={app.id} userRole={currentUser.role} appearance="icon" />
                             {currentUser.role === 'ADMINISTRATOR' && <NominationArchiveButton application={app} busy={isSaving} onToggle={handleToggleNominationArchive} />}
-                            {!app.archived_at && app.status !== 'Awarded' && <button
+                            {!app.archived_at && app.status !== 'Awarded' && !app.has_revoked_award && <button
                               onClick={() => handleDeleteNomination(app)}
                               disabled={isSaving || Boolean(app.revision_request)}
                               title={`Delete nomination ${app.application_number}`}
